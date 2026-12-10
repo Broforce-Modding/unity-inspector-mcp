@@ -41,7 +41,7 @@ import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } f
 import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
-import { LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE } from './lib/script-include.js';
+import { LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, sendDeclaredOnce } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4145,7 +4145,7 @@ async function callTool(request, signal) {
 
       case "take_screenshot": {
         const shot = toolCommand("take_screenshot", args);
-        result = await screenshotReply(shot, await unityClient.sendCommand(shot.method, shot.params), unityClient);
+        result = await screenshotReply(shot, await (shot.once ? sendDeclaredOnce(unityClient, shot.once) : unityClient.sendCommand(shot.method, shot.params)), unityClient);
         break;
       }
 

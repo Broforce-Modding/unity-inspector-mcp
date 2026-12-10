@@ -1,6 +1,7 @@
 import './support/session.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const { INCLUDE_SOURCES, LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RESTORE_SLOT, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } = await import('../lib/script-include.js');
@@ -11,7 +12,8 @@ const script = (tail) => `public class Host : MonoBehaviour\n{\n    private int 
 test('includeClasses puts each named class in place of its include line and changes nothing else', () => {
   const backdrop = classSource('PlainBackdrop');
   const crop = classSource('SceneCrop');
-  assert.equal(backdrop, `public class PlainBackdrop\n{\n${readFileSync(INCLUDE_SOURCES.PlainBackdrop, 'utf-8')}}\n`);
+  const text = readFileSync(INCLUDE_SOURCES.PlainBackdrop, 'utf-8');
+  assert.equal(backdrop, `public class PlainBackdrop\n{\n    public const string SourceHash = "${createHash('sha256').update(text).digest('hex').slice(0, 16)}";\n${text}}\n`);
 
   const included = includeClasses(script('\n    // #include PlainBackdrop\n\t// #include SceneCrop \n'), NAMES);
   assert.equal(included, script(`\n${backdrop}\n${crop}\n`));

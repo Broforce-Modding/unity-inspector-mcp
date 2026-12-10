@@ -68,7 +68,7 @@ import {
   teardownGame,
   waitForSweepable,
 } from '../lib/animation-capture.js';
-import { INCLUDE_SOURCES, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource, includeClasses } from '../lib/script-include.js';
+import { INCLUDE_SOURCES, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource, declareOnce, includeClasses } from '../lib/script-include.js';
 import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
 import { framesOf } from '../lib/lockstep.js';
 import { LIVE_SWEEP_SLOT } from '../lib/remote-files.js';
@@ -1203,14 +1203,18 @@ test('a level sweep seeds and loads its level with no other load first, on that 
 
 test('a level sweep naming no bro holds the run start without pinning the selection, so the selected bro is swept, and one naming a bro pins it', { timeout: sweepCeiling({ ...level10, bro: 'Rambro' }, 2) }, async (t) => {
   const { client, stub } = await heldGame(t);
+  const declared = classSource('LevelSeed');
+  const checked = declareOnce(['LevelSeed'], '').code(new Set());
   const seedCode = () => stub.lines.filter((request) => isLevelSeedHold(request) || isLevelSeedSlice(request) || isLevelSeed(request))
-    .map((request) => (isLevelSeedHold(request) ? request.params.code.slice(classSource('LevelSeed').length) : request.params.code));
+    .map(({ params: { code } }) => (!/LevelSeed\.Hold\(/.test(code) ? code
+      : code.startsWith(declared) ? ['declared', code.slice(declared.length)] : ['checked', `\n${code.slice(checked.length)}`]));
 
   await runCapture(await captureOptionsFor(t, level10), client, { pollMs: 5 });
-  assert.deepEqual(seedCode(), ['\nLevelSeed.Hold(false);', LEVEL_SEED_SLICE_CODE, 'LevelSeed.Set(1);'], 'the unpinned hold fills the slot, so Set keeps the selection');
+  assert.deepEqual(seedCode(), [['declared', '\nLevelSeed.Hold(false);'], LEVEL_SEED_SLICE_CODE, 'LevelSeed.Set(1);'], 'the unpinned hold fills the slot, so Set keeps the selection');
 
   await runCapture(await captureOptionsFor(t, { ...level10, bro: 'Rambro' }), client, { pollMs: 5 });
-  assert.deepEqual(seedCode().slice(3), ['\nLevelSeed.Hold(true);', LEVEL_SEED_SLICE_CODE, 'LevelSeed.Set(1);'], 'the hold pins the selection, before the sweep\'s own swap');
+  assert.deepEqual(seedCode().slice(3), [['checked', '\nLevelSeed.Hold(true);'], LEVEL_SEED_SLICE_CODE, 'LevelSeed.Set(1);'],
+    'the hold pins the selection, before the sweep\'s own swap, and the second sweep checks the class\'s hash in place of declaring it again');
 });
 
 test('a server stopped mid-sweep takes the level seeding out and ends lockstep before it exits, and names the seeding when it stays', { timeout: sweepCeiling({ ...level10, settleMs: 0 }, 2) }, async (t) => {

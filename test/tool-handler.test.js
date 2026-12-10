@@ -10,6 +10,7 @@ import { cancelAtEnd, until } from './support/until.js';
 import { CSHARP_SCRIPTS_DIR, validateTestScriptSteps } from '../lib/script-library.js';
 import { wslMountRoot } from '../lib/unity-client.js';
 import { BACKDROP_SOURCE_PATH } from '../lib/backdrop.js';
+import { classSource, declareOnce } from '../lib/script-include.js';
 
 const requests = [];
 const answers = new Map();
@@ -808,11 +809,12 @@ test('take_screenshot with backdrop sends the render as one execute_code and ans
 
   assert.deepEqual(await shot({ backdrop: true }), { success: true, path: '/tmp/shot.png', backdrop: '#FF00FF' });
   const { code } = lastRequest('execute_code').params;
-  assert.ok(code.startsWith(`public class PlainBackdrop\n{\n${await fs.readFile(BACKDROP_SOURCE_PATH, 'utf-8')}}\n`), 'the shared source wrapped in its own class');
+  assert.ok(code.startsWith(classSource('PlainBackdrop')), 'the shared source wrapped in its own class');
   assert.ok(code.endsWith('return PlainBackdrop.Screenshot("#FF00FF");\n'));
 
   assert.deepEqual(await shot({ backdrop: '#00ff80' }), { success: true, path: '/tmp/shot.png', backdrop: '#00ff80' });
-  assert.match(lastRequest('execute_code').params.code, /Screenshot\("#00ff80"\);\n$/);
+  assert.equal(lastRequest('execute_code').params.code, declareOnce(['PlainBackdrop'], 'return PlainBackdrop.Screenshot("#00ff80");\n').code(new Set()),
+    'a later shot checks the class\'s source hash in place of declaring it again');
 });
 
 test('the backdrop render\'s lists hide UI bubbles by their owner\'s field, the deathmatch HUD and the ash, and keep effects', async () => {

@@ -23,7 +23,8 @@ const { compareClip } = await import('../lib/compare/clip.js');
 const { READER_TYPE } = await import('../lib/remote-files.js');
 const { UnityInspectorClient, commandTimeout } = await import('../lib/unity-client.js');
 const { setProcReader } = await import('../lib/game-process.js');
-const { OPAQUE_ORDER_LET_CODE, opaqueOrderHoldCode } = await import('../lib/script-include.js');
+const { OPAQUE_ORDER_LET_CODE } = await import('../lib/script-include.js');
+const { isOrderHold } = await import('./support/declared.js');
 
 const advances = (frames) => quickAdvances(frames).map((each) => `advance ${each}`);
 const RECORD_ADVANCES = advances(30 + RECORDER_LEAD_FRAMES);
@@ -141,7 +142,7 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
     },
     execute_code: (request, socket) => {
       const { code } = request.params;
-      if (code === opaqueOrderHoldCode()) game.gate = true;
+      if (isOrderHold(code)) game.gate = true;
       if (code.includes(OPAQUE_ORDER_LET_CODE)) game.gate = false;
       if (code.includes('ScriptManager.UnloadScript(')) {
         for (const [, name] of code.matchAll(/ScriptManager\.UnloadScript\(("(?:[^"\\]|\\.)*")\)/g)) {
@@ -211,7 +212,7 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
   game.client = client;
   game.methods = () => game.seen.map((request) => request.method);
   game.steps = () => game.seen.map((request) => {
-    if (request.method === 'execute_code' && request.params.code === opaqueOrderHoldCode()) return 'order on';
+    if (request.method === 'execute_code' && isOrderHold(request.params.code)) return 'order on';
     if (request.method === 'execute_code' && request.params.code === OPAQUE_ORDER_LET_CODE) return 'order off';
     if (request.method !== 'lockstep') return request.method;
     return request.params.action === 'advance' ? `advance ${request.params.frames}` : request.params.action;

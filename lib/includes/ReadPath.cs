@@ -1,3 +1,4 @@
+    public const string SourceHash = "@source-hash@";
     public sealed class ReadPathException : Exception
     {
         public ReadPathException(string message) : base(message)
@@ -56,8 +57,7 @@
     private static Type issueType;
     private static Func<object, object>[] issueGets;
     private static readonly Dictionary<Type, object> presetDefaults = new Dictionary<Type, object>();
-    private static readonly Dictionary<string, List<Type>> typesByName = new Dictionary<string, List<Type>>();
-    private static readonly HashSet<System.Reflection.Assembly> indexed = new HashSet<System.Reflection.Assembly>();
+    public const string TypeIndexSlot = "UnityInspector.ReadPath.TypeIndex";
     private static readonly Dictionary<System.Reflection.Assembly, string> assemblyNames = new Dictionary<System.Reflection.Assembly, string>();
     private static readonly string[] PresetKinds = { "hero", "special", "melee", "passive", "customObject" };
     private const string HeldAudioSlot = "UnityInspector.HeldAudio.Resident";
@@ -883,11 +883,20 @@
         return dynamicTypes;
     }
 
-    private static List<Type> TypesNamed(string name, List<Type> dynamicTypes)
+    private static Dictionary<string, List<Type>> TypesByName()
     {
+        object[] slot = AppDomain.CurrentDomain.GetData(TypeIndexSlot) as object[];
+        if (slot == null || slot.Length != 3 || slot[0] as string != SourceHash)
+        {
+            slot = new object[] { SourceHash, new Dictionary<string, List<Type>>(), new HashSet<System.Reflection.Assembly>() };
+            AppDomain.CurrentDomain.SetData(TypeIndexSlot, slot);
+        }
+        Dictionary<string, List<Type>> typesByName = (Dictionary<string, List<Type>>)slot[1];
+        HashSet<System.Reflection.Assembly> indexed = (HashSet<System.Reflection.Assembly>)slot[2];
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder || !indexed.Add(assembly)) continue;
+            if (assembly is System.Reflection.Emit.AssemblyBuilder || indexed.Contains(assembly)) continue;
+            // The run-limit stop can end the walk at any type
             foreach (Type type in TypesOf(assembly))
             {
                 List<Type> sameName;
@@ -896,12 +905,18 @@
                     sameName = new List<Type>();
                     typesByName[type.Name] = sameName;
                 }
-                sameName.Add(type);
+                if (!sameName.Contains(type)) sameName.Add(type);
             }
+            indexed.Add(assembly);
         }
+        return typesByName;
+    }
+
+    private static List<Type> TypesNamed(string name, List<Type> dynamicTypes)
+    {
         List<Type> matches = new List<Type>();
         List<Type> named;
-        if (typesByName.TryGetValue(name, out named)) matches.AddRange(named);
+        if (TypesByName().TryGetValue(name, out named)) matches.AddRange(named);
         foreach (Type type in dynamicTypes)
         {
             if (type.Name == name && !matches.Contains(type)) matches.Add(type);
@@ -986,7 +1001,7 @@
             List<string> named = TypesNamed(shortName, dynamicTypes).Where(type => !type.Name.StartsWith("<", StringComparison.Ordinal)).Select(type => CallerType(type)).ToList();
             throw new ReadPathException("Caller \"" + text + "\": " + (colon > 0 ? "no loaded assembly named " + text.Substring(0, colon) + " has a type " : "no type a script compiled is named ") + typeName + "; "
                 + (named.Count > 0 ? "types of that name: " + string.Join(", ", named.Distinct().ToArray())
-                    : "closest types: " + string.Join(", ", Closest(typesByName.Keys.Concat(dynamicTypes.Select(type => type.Name)), shortName))));
+                    : "closest types: " + string.Join(", ", Closest(TypesByName().Keys.Concat(dynamicTypes.Select(type => type.Name)), shortName))));
         }
         List<string> frames = new List<string>();
         Stack<Type> pending = new Stack<Type>(types);

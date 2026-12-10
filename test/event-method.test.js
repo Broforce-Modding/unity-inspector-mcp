@@ -48,10 +48,10 @@ public static class ReadPath
 {
 ${member(source, 'public sealed class ReadPathException')}
 ${line(source, 'private const System.Reflection.BindingFlags MemberFlags')}
-${line(source, 'private static readonly Dictionary<string, List<Type>> typesByName')}
-${line(source, 'private static readonly HashSet<System.Reflection.Assembly> indexed')}
+${line(source, 'public const string SourceHash')}
+${line(source, 'public const string TypeIndexSlot')}
 ${['public static System.Reflection.MethodBase ResolveMethod(', 'public static Type EventType(', 'public static Type EventFilter(', 'private static string GenericName(',
-  'private static Type FindType(', 'private static List<Type> ScriptTypes(', 'private static List<Type> TypesNamed(', 'private static IEnumerable<Type> TypesOf(',
+  'private static Type FindType(', 'private static List<Type> ScriptTypes(', 'private static Dictionary<string, List<Type>> TypesByName(', 'private static List<Type> TypesNamed(', 'private static IEnumerable<Type> TypesOf(',
   'private static string[] Closest(', 'private static int Distance(', 'private static string Signature(', 'private static string Keyword('].map((signature) => member(source, signature)).join('')}
     public static void Main(string[] args)
     {

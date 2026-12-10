@@ -30,9 +30,9 @@ const {
 const { REPLY_MAX_CHARS, RESULTS_SESSION_IDLE_MS, TEST_RESULTS_KEEP, compactReply, replyText } = await import('../lib/reply-bound.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
 const {
-  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, classSource, opaqueOrderHoldCode,
+  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
 } = await import('../lib/script-include.js');
-const HOLD_CODE = `${classSource('LevelSeed')}\nLevelSeed.Hold();`;
+const { isLevelSeedHold, isOrderHold } = await import('./support/declared.js');
 
 const { setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');
@@ -501,7 +501,7 @@ test('a run naming LevelSeed turns its level seeding off after its cleanup, whet
 });
 
 const seedLine = (r) => (r.method !== 'execute_code' ? r.method
-  : r.params.code === HOLD_CODE ? 'hold' : r.params.code === LEVEL_SEED_SLICE_CODE ? 'slice' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
+  : isLevelSeedHold(r.params.code) ? 'hold' : r.params.code === LEVEL_SEED_SLICE_CODE ? 'slice' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
 
 test('a run naming LevelSeed holds the run-start state before its first step; a run never naming it sends no hold', async (t) => {
   startRecording();
@@ -519,10 +519,55 @@ test('a run naming LevelSeed holds the run-start state before its first step; a 
   assert.deepEqual(requests.map(seedLine), ['ping', 'list_campaigns']);
 });
 
+test('a client declares each include once per game: a later run\'s pre-run check, level seed hold, include step and reads check its source hash, a miss declares it at once, and a new connection starts with no record', async (t) => {
+  const fresh = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  t.after(() => fresh.disconnect());
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const script = await writeScript(t, { steps: [SEED_STEPS[0], ...[1, 2].map(() => ({ read: [{ name: 'dt', of: 'type:UnityEngine.Time', path: 'fixedDeltaTime' }] }))] });
+  const forms = () => requests.filter((r) => r.method === 'execute_code' && r.params.code !== LEVEL_SEED_SLICE_CODE && r.params.code !== LEVEL_SEED_UNHOOK_CODE)
+    .map(({ params: { code } }) => [...[...code.matchAll(/^public class (\w+)\n/gm)].map((m) => `+${m[1]}`), ...[...code.matchAll(/(\w+)\.SourceHash != "/g)].map((m) => `?${m[1]}`)].join(' '));
+  let miss = () => null;
+  const run = async (what) => {
+    startRecording();
+    answer = (request, socket) => {
+      const { code } = request.params ?? {};
+      const missed = miss(code);
+      if (missed) {
+        miss = () => null;
+        return reply(socket, request.id, missed);
+      }
+      if (code?.includes('ReadPath.ReadAll(readers)')) return reply(socket, request.id, { success: true, resultSet: true, result: '{"ok":true,"values":{"dt":0.0333},"threw":0}' });
+      if (code?.includes('ReadPath.RootType(root[0]')) return reply(socket, request.id, { success: true, resultSet: true, result: '[null]' });
+      reply(socket, request.id, { success: true });
+    };
+    const ran = await runTestScript(script, fresh, { isRunning: async () => true });
+    assert.equal(ran.passed, true, `${what}: ${JSON.stringify(ran.error ?? ran.results)}`);
+    return forms();
+  };
+  const declared = ['+ReadPath +BroMakerIssues', '+LevelSeed', '?LevelSeed', '?ReadPath ?BroMakerIssues', '?ReadPath ?BroMakerIssues'];
+  const checked = ['?ReadPath ?BroMakerIssues', '?LevelSeed', '?LevelSeed', '?ReadPath ?BroMakerIssues', '?ReadPath ?BroMakerIssues'];
+
+  assert.deepEqual(await run('first'), declared, 'the pre-run check and the hold declare, and the include step and the reads find what they declared');
+  assert.deepEqual(await run('again'), checked, 'a later run declares nothing');
+
+  miss = (code) => (code?.startsWith('if (ReadPath.SourceHash') ? { success: true, resultSet: true, result: STALE_INCLUDE_MARK } : null);
+  assert.deepEqual(await run('stale'), [checked[0], '+ReadPath +BroMakerIssues', ...checked.slice(1)], 'another hash in the game: the check is sent again declaring both');
+  miss = (code) => (code?.startsWith('if (LevelSeed.SourceHash') && code.includes('Hold()') ? { success: false, error: '(1,5): error CS0103: The name `LevelSeed\' does not exist in the current context', stackTrace: null } : null);
+  assert.deepEqual(await run('absent'), [checked[0], checked[1], '+LevelSeed', ...checked.slice(2)], 'no class in the game: the hold is sent again declaring it');
+  miss = (code) => (code?.startsWith('if (LevelSeed.SourceHash') && code.includes('Hold()') ? { success: false, error: 'NullReferenceException: Object reference not set', stackTrace: 'at LevelSeed.Hold ()' } : null);
+  startRecording();
+  const threw = await runTestScript(script, fresh, { isRunning: async () => true });
+  assert.match(threw.error, /NullReferenceException/);
+  assert.deepEqual(forms(), [checked[0], checked[1]], 'a hold that ran and threw is never sent again');
+
+  fresh.disconnect();
+  assert.deepEqual(await run('reconnected'), declared, 'a connection that dropped may come back to another game');
+});
+
 test('a hold that fails runs no step, then runs the cleanup and removes the hook', async (t) => {
   startRecording();
   answer = (request, socket) => {
-    if (request.method === 'execute_code' && request.params.code === HOLD_CODE) return reply(socket, request.id, { success: false, error: 'CS0117: no selGridInt' });
+    if (request.method === 'execute_code' && isLevelSeedHold(request.params.code)) return reply(socket, request.id, { success: false, error: 'CS0117: no selGridInt' });
     reply(socket, request.id, { success: true });
   };
   t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
@@ -557,9 +602,9 @@ function modeledMod({ busy = () => 0 } = {}) {
     if (method !== 'execute_code') return { success: true };
     const { code } = params;
     if (code === LEVEL_SEED_SLICE_CODE) return { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) };
-    if (code === HOLD_CODE) mod.held = true;
+    if (isLevelSeedHold(code)) mod.held = true;
     if (code.includes('LevelSeed.Set(')) mod.seeded = true;
-    if (code === opaqueOrderHoldCode()) mod.gate = true;
+    if (isOrderHold(code)) mod.gate = true;
     for (const name of names(code)) {
       if (mod.scripts.delete(name)) mod.unloadedBy.push(`teardown ${name}`);
     }
@@ -645,7 +690,7 @@ test('a server stopped during cleanup unloads what the cleanup had not', { timeo
   assert.deepEqual(mod.unloadedBy, ['step watch-field', 'teardown second']);
 });
 
-for (const [point, busyOn] of [['hold', (request) => request.params?.code === HOLD_CODE], ['install', (request) => request.params?.code === LEVEL_SEED_SLICE_CODE]]) {
+for (const [point, busyOn] of [['hold', (request) => isLevelSeedHold(request.params?.code)], ['install', (request) => request.params?.code === LEVEL_SEED_SLICE_CODE]]) {
   test(`a server stopped during the level seed's ${point} takes the seeding out after it, and the run sends nothing more`, { timeout: 20000 }, async (t) => {
     const mod = modeledMod({ busy: (request) => (busyOn(request) ? 1200 : 0) });
     const { atExit } = await stopMidRun(t, mod, { steps: [...SEED_STEPS, { command: 'ping' }] }, { at: busyOn });
@@ -750,10 +795,10 @@ test('a run naming LevelSeed sends nothing to a game that died under it, and say
 
 const orderLine = (r) => (r.method === 'lockstep' ? r.params.action
   : r.method !== 'execute_code' ? r.method
-    : r.params.code === opaqueOrderHoldCode() ? 'order on' : r.params.code === OPAQUE_ORDER_LET_CODE ? 'order off' : 'execute_code');
+    : isOrderHold(r.params.code) ? 'order on' : r.params.code === OPAQUE_ORDER_LET_CODE ? 'order off' : 'execute_code');
 
 test('a held run that takes a screenshot ranks its frames from before its first step until just before lockstep ends, whether its steps passed or failed; an unheld run never does', async (t) => {
-  assert.ok(opaqueOrderHoldCode().startsWith(classSource('OpaqueOrder')) && opaqueOrderHoldCode().endsWith('\nOpaqueOrder.Hold(true);'));
+  assert.ok(opaqueOrderHold().full.startsWith(classSource('OpaqueOrder')) && opaqueOrderHold().full.endsWith('\nOpaqueOrder.Hold(true);'));
   assert.equal(OPAQUE_ORDER_LET_CODE, `var resident = System.AppDomain.CurrentDomain.GetData("${OPAQUE_ORDER_RESIDENT_SLOT}") as object[]; `
     + 'if (resident != null) ((System.Type)resident[1]).GetMethod("Hold").Invoke(null, new object[] { false });', 'the let installs nothing');
   for (const failing of [false, true]) {
@@ -807,7 +852,7 @@ test('a held run whose steps take no image sends no order gate commands, a scree
 test('a held run whose order gate does not open runs no step, then closes the gate and ends lockstep before its cleanup', async (t) => {
   startRecording();
   answer = (request, socket) => {
-    if (request.method === 'execute_code' && request.params.code === opaqueOrderHoldCode()) return reply(socket, request.id, { success: false, error: 'CS0246: Camera not found' });
+    if (request.method === 'execute_code' && isOrderHold(request.params.code)) return reply(socket, request.id, { success: false, error: 'CS0246: Camera not found' });
     reply(socket, request.id, { success: true });
   };
   t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
