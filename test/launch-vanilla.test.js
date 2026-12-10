@@ -7,20 +7,20 @@ import os from 'os';
 import { execFileSync, spawn } from 'child_process';
 import path from 'path';
 
-import { conditionalProcReader, fakeProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, conditionalProcReader, fakeProcReader } from './support/fake-proc.js';
 import { startStubServer, reply } from './support/stub-server.js';
 import { withNoRealGame } from './support/real-game.js';
 import { cancelAtEnd, until } from './support/until.js';
 
 const { LAUNCH_OUTPUT_MARK, commandIsRunnable, configureLaunchTiming, handleToolCall, launcherExitWatcher, launchPending, pollUntilResponsive, setLaunchResolver, unityClient, userGame, vanillaTookEffect } = await import('../index.js');
-const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, nameBasedGameRunning, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
+const { composeExtraLaunchArgs, lastSpawnOptions, listedGameRunning, resolveLaunchCommand, setCommandSpawner, setKillSignaler, setProcReader, setStderrDrainProgram, setWslProbe } = await import('../lib/game-process.js');
 const { launchOutputFile } = await import('../lib/session-stores.js');
 const { spawnArgs, tokenizeCommand } = await import('../lib/command-line.js');
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'vanilla-'));
 test.after(() => fs.rm(scratch, { recursive: true, force: true }));
 
-const realGameUp = async () => process.platform !== 'linux' && (await nameBasedGameRunning()) !== false;
+const realGameUp = async () => process.platform !== 'linux' && (await listedGameRunning()) !== false;
 const USER_GAME_UP = 'a Broforce process is running, so launch_game would report it instead of launching';
 
 if (process.platform === 'linux') {
@@ -32,7 +32,7 @@ configureLaunchTiming({ startConfirmMs: 15000, startStableMs: 150, startPollMs: 
 function userGameOnceLaunched(marker) {
   setProcReader(conditionalProcReader({}, {
     when: () => fs.access(marker).then(() => true, () => false),
-    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
+    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
   }));
 }
 
@@ -343,7 +343,7 @@ test('a vanilla launch of the user\'s game appends launchArgs verbatim', { timeo
 const isLinux = process.platform === 'linux';
 
 const userGameUp = () => setProcReader(fakeProcReader({
-  800: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
+  800: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
 }));
 const noGame = () => setProcReader(fakeProcReader({}));
 
@@ -1079,7 +1079,7 @@ test('a launch of the user\'s game is ready once its inspector answers', { timeo
 
 test('a restart never takes the old game, still answering as it shuts down, for the new one', { timeout: 30000, skip: !isLinux }, async (t) => {
   const processes = {
-    800: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
+    800: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
   };
   setProcReader(fakeProcReader(processes));
   const oldAlive = path.join(scratch, 'old-game-alive');
@@ -1120,7 +1120,7 @@ test('a restart never takes the old game, still answering as it shuts down, for 
       if (request.method === 'ping') answeredBy.push(termSent ? 'old after it was told to stop' : 'old');
       reply(socket, request.id, { game: 'old' });
     } else if (existsSync(launched)) {
-      processes[801] ??= { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 };
+      processes[801] ??= { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 };
       if (request.method === 'ping') answeredBy.push('new');
       reply(socket, request.id, { game: 'new' });
     } else {
@@ -1148,7 +1148,7 @@ test('a user\'s game slower to start than its 60s budget is reported as still st
   const script = path.join(scratch, 'slow-game-launcher.sh');
   await fs.writeFile(script, `: > '${launched}'\nexit 0\n`);
   process.env.BROFORCE_LAUNCH_CMD = `sh ${script}`;
-  const up = fakeProcReader({ 800: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 } });
+  const up = fakeProcReader({ 800: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 } });
   setProcReader({ ...up, pids: async () => (existsSync(launched) ? up.pids() : []) });
   t.after(clearStubs);
 
@@ -1187,7 +1187,7 @@ async function heldLauncher(t, name, { exitCode = 0, marks = null } = {}) {
 function gameAppearsWith(marker) {
   setProcReader(conditionalProcReader({}, {
     when: () => fs.access(marker).then(() => true, () => false),
-    extra: { 802: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } },
+    extra: { 802: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } },
   }));
 }
 
@@ -1385,7 +1385,7 @@ test('a launch command that fails after the plain budget ends the wait at once a
 });
 
 test('a launch whose game came up and died while its command keeps running is not pending again', { timeout: 15000, skip: !isLinux }, async (t) => {
-  const table = fakeProcReader({ 802: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } });
+  const table = fakeProcReader({ 802: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } });
   let up = false;
   setProcReader({ ...table, pids: async () => (up ? table.pids() : []) });
   const child = spawn('sh', ['-c', 'sleep 10'], { stdio: 'ignore' });
@@ -1530,7 +1530,7 @@ test('a vanilla launch whose command is still running with no game keeps waiting
   const vanillaExitWaitMs = 200;
   shortLaunchWaits(t, { vanillaExitWaitMs, launchCommandMs: CEILING_MS });
   // The first check follows the plain wait, and the game is up from the tenth check after it
-  const seen = atCheck(t, 11, () => {}, { 802: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } });
+  const seen = atCheck(t, 11, () => {}, { 802: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } });
   t.after(clearStubs);
 
   const started = Date.now();

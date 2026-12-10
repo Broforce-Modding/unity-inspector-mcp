@@ -6,9 +6,9 @@ import os from 'os';
 import path from 'path';
 
 import { startStubServer, reply } from './support/stub-server.js';
-import { fakeProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, fakeProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
-import { LINUX_GAME_COMM, isGameRunning, setProcReader } from '../lib/game-process.js';
+import { isGameRunning, setProcReader } from '../lib/game-process.js';
 
 // The port must be set before index.js is imported: the module-level client reads it at construction
 let onPing = () => {};
@@ -50,7 +50,7 @@ test('a port that accepts but never answers is connected-unresponsive', { timeou
 test('a port that closes the connection is connection-dropped', { timeout: 30000 }, async (t) => {
   onPing = (_request, socket) => socket.destroy();
   const tables = process.platform === 'linux'
-    ? [{ 900: { comm: LINUX_GAME_COMM, cwd: '/tmp' } }, {}]
+    ? [{ 900: { ...FAKE_GAME, cwd: '/tmp' } }, {}]
     : [null];
   t.after(() => setProcReader(null));
 

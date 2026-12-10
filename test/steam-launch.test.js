@@ -7,12 +7,12 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
-import { conditionalProcReader, fakeProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, conditionalProcReader, fakeProcReader } from './support/fake-proc.js';
 import { reply, startStubServer } from './support/stub-server.js';
 import { cancelAtEnd, until } from './support/until.js';
 
 const { configureLaunchTiming, handleToolCall, setLaunchResolver, unityClient } = await import('../index.js');
-const { LINUX_GAME_COMM, composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
+const { composeExtraLaunchArgs, lastSpawnOptions, resolveLaunchCommand, setCommandSpawner, setProcReader, wineserverHoldsPrefix } = await import('../lib/game-process.js');
 const { LAUNCH_REFUSED, parseRegQuery, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, realFlatpakDataRoot, realOnPath, realProfilesRoot, resolveSteamLaunch, withWinhttpOverride, withdrawWrapperArgs } = await import('../lib/steam-launch.js');
 const { COMMAND_CANCELED, FLATPAK_STEAM_ROOT, SNAP_STEAM_ROOT, findSteamGame, steamRoots } = await import('../lib/unity-client.js');
 
@@ -893,7 +893,7 @@ const gameOnceLaunched = (t, marker) => {
       await until(() => existsSync(marker), t).catch(() => {});
       return existsSync(marker);
     },
-    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.steam/Broforce', startTicks: 200 } },
+    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.steam/Broforce', startTicks: 200 } },
   }));
 };
 

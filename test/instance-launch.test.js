@@ -9,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { STUB_GAME_ROOT, fakeInspector, instanceListJsonl, seedInstanceDir, useStubLauncher, writeEndpointRecord, writeStubStopCommand } from './support/stub-launcher.js';
-import { conditionalProcReader, fakeFileSystem, fakeProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, conditionalProcReader, fakeFileSystem, fakeProcReader } from './support/fake-proc.js';
 import { reply, startStubServer } from './support/stub-server.js';
 import { cancelAtEnd, until } from './support/until.js';
 
@@ -39,7 +39,7 @@ const {
 } = await import('../index.js');
 const INSTANCE_BUDGET_CEILING_MS = configureLaunchTiming().instanceBudgetMs;
 const LAUNCH_POLL_CEILING_MS = configureLaunchTiming().launchPollMs;
-const { LINUX_GAME_COMM, forgetGameDataLocations, gameDataLocations, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, probeLauncherHelp, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setKillTiming, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
+const { forgetGameDataLocations, gameDataLocations, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, lastSpawnOptions, parseStatStartTicks, probeLauncherHelp, resetInstanceModeProbe, setCommandSpawner, setKillSignaler, setKillTiming, setProcReader, setStderrDrainProgram } = await import('../lib/game-process.js');
 const { launchOutputFile, launchRecordFile, launchRecordsRoot } = await import('../lib/session-stores.js');
 const { claudeSession, ownInstanceSessionProblem, sessionFolder, sessionInstanceId } = await import('../lib/instance.js');
 const { forgetLaunchRecords, launchRecordsWritten } = await import('../lib/launch-record.js');
@@ -108,7 +108,7 @@ const withoutSessionId = () => {
 
 const instanceGameOnceLaunched = (pid = 4242) => setProcReader(conditionalProcReader({}, {
   when: async () => (await launcherCalls()).some(call => call.startsWith(`instance ${SESSION} launch`)),
-  extra: { [pid]: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
+  extra: { [pid]: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
 }));
 
 test('with an instance launcher configured, launch_game and stop_game speak of this session\'s instance', { timeout: 30000, skip: !isLinux }, async () => {
@@ -195,7 +195,7 @@ test('a launch that finds the instance already running names the game it would h
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
   setProcReader(fakeProcReader({
-    900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
 
   const result = payload(await launch(t));
@@ -290,7 +290,7 @@ test('an instance launch command whose game is seen is waited for no longer than
   const held = heldLauncher(t);
   setProcReader(conditionalProcReader({}, {
     when: async () => held.child !== null,
-    extra: { 4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
+    extra: { 4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
   }));
   configureLaunchTiming({ instanceBudgetMs: 300, portWaitMs: 600 });
 
@@ -466,7 +466,7 @@ test('a vanilla launch whose launcher fails late is still reported as a failure'
 
 test('a live pidfile refuses a second game on the instance', { timeout: 30000, skip: !isLinux }, async () => {
   const config = await rootedInstance();
-  const reader = fakeProcReader({ 4242: { comm: LINUX_GAME_COMM, cwd: config.workDir, startTicks: 100 } });
+  const reader = fakeProcReader({ 4242: { ...FAKE_GAME, cwd: config.workDir, startTicks: 100 } });
 
   const refusal = await instanceLaunchRefusal(config, {
     reader,
@@ -675,7 +675,7 @@ test('the server records where it claimed the id, for the wrapper that stops it'
 test('a server that finds its instance already running claims it', { timeout: 30000, skip: !isLinux }, async (t) => {
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   setProcReader(fakeProcReader({
-    4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
@@ -703,7 +703,7 @@ test('the id is claimed as soon as the root is known', { timeout: 30000, skip: !
   await control('slow-help', '');
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   setProcReader(fakeProcReader({
-    4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
@@ -793,13 +793,13 @@ test('a list the launcher cannot print leaves the session with no target until i
 test("the user's game derives no data folders while the instances root is unknown, and its own once it is", { timeout: 30000, skip: !isLinux }, async (t) => {
   const games = fakeProcReader({
     4300: {
-      comm: LINUX_GAME_COMM,
+      ...FAKE_GAME,
       cwd: path.join(root, 'other-session/work'),
       startTicks: 100,
       environ: [`XDG_CONFIG_HOME=${root}/other-session/home`, `DOORSTOP_TARGET_ASSEMBLY=${root}/other-session/profile/UMM/Core/UnityModManager.dll`],
     },
     4400: {
-      comm: LINUX_GAME_COMM,
+      ...FAKE_GAME,
       cwd: '/srv/user game',
       startTicks: 100,
       environ: ['XDG_CONFIG_HOME=/srv/user config', 'DOORSTOP_TARGET_ASSEMBLY=/srv/user profile/UMM/Core/UnityModManager.dll'],
@@ -831,7 +831,7 @@ test('a launcher that answers after startup has its running instance claimed and
   await control('help-fails', '1');
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
-  setProcReader(fakeProcReader({ 4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   t.after(() => setProcReader(null));
 
   assert.equal(await resolveTarget(), null);
@@ -849,7 +849,7 @@ test('a launcher that answers after startup has its running instance claimed and
 // A game of the user's own, and a signaler that records what it was sent and lets the process die
 function gameRunning(pid, cwd, signaled) {
   const alive = new Set([pid]);
-  setProcReader(fakeProcReader({ [pid]: { comm: LINUX_GAME_COMM, cwd, startTicks: 100 } }));
+  setProcReader(fakeProcReader({ [pid]: { ...FAKE_GAME, cwd, startTicks: 100 } }));
   setKillSignaler((target, signal) => {
     if (signal !== 0) signaled.push(`${signal} ${target}`);
     if (!alive.has(target)) {
@@ -956,10 +956,10 @@ test('a launch of the user\'s game is held back while the instances root is unkn
   await fs.writeFile(script, `#!/bin/sh\n: > '${marker}'\nexit 0\n`, { mode: 0o755 });
   process.env.BROFORCE_LAUNCH_CMD = script;
   setProcReader(conditionalProcReader({
-    800: { comm: LINUX_GAME_COMM, cwd: path.join(root, 'other-session', 'work'), startTicks: 100 },
+    800: { ...FAKE_GAME, cwd: path.join(root, 'other-session', 'work'), startTicks: 100 },
   }, {
     when: () => fs.access(marker).then(() => true, () => false),
-    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
+    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
   }));
   t.after(async () => {
     process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
@@ -1243,7 +1243,7 @@ test('the user\'s game is not stopped by process while the instances root is unk
   await control('list-fails-after', '0');
   // A game of another session's instance, which nothing here can tell from the user's own
   setProcReader(fakeProcReader({
-    800: { comm: LINUX_GAME_COMM, cwd: path.join(root, 'other-session', 'work'), startTicks: 100 },
+    800: { ...FAKE_GAME, cwd: path.join(root, 'other-session', 'work'), startTicks: 100 },
   }));
   const signaled = [];
   setKillSignaler((pid, signal) => {
@@ -1362,7 +1362,7 @@ for (const [label, survives] of [['falls back to the signal', false], ['and a si
     await control('stop-refused', refusal);
     const alive = new Set([901]);
     const signaled = [];
-    setProcReader(fakeProcReader({ 901: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+    setProcReader(fakeProcReader({ 901: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
     setKillSignaler((pid, signal) => {
       if (signal !== 0) signaled.push(`${signal} ${pid}`);
       if (!alive.has(pid)) {
@@ -1411,7 +1411,7 @@ for (const { input, pidfile } of [
     await seedInstanceDir(instanceDir);
     await fs.writeFile(path.join(instanceDir, 'port'), String(inspector.port));
     if (pidfile) await fs.writeFile(path.join(instanceDir, 'game.pid'), '901\n');
-    const game = { 901: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } };
+    const game = { 901: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } };
     setProcReader(fakeProcReader(game));
     await rootedInstance();
     let release;
@@ -1463,8 +1463,8 @@ test('a stop that left a process behind removes nothing', { timeout: 40000, skip
   };
 
   setProcReader(fakeProcReader({
-    901: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 },
-    902: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 200 },
+    901: { ...FAKE_GAME, cwd: workDir, startTicks: 100 },
+    902: { ...FAKE_GAME, cwd: workDir, startTicks: 200 },
   }));
   setKillSignaler(kill);
   setKillTiming(SURVIVOR_KILL_TIMING);
@@ -1540,7 +1540,7 @@ test('a restart that could not stop the game launches nothing', { timeout: 40000
     return true;
   };
 
-  setProcReader(fakeProcReader({ 911: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 911: { ...FAKE_GAME, cwd: workDir, startTicks: 100 } }));
   setKillSignaler(kill);
   setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(() => {
@@ -1621,7 +1621,7 @@ test('a failed launcher\'s reply gives its run time, no poll\'s', { timeout: 300
   await control('port-then-fail', '1');
   const table = conditionalProcReader({}, {
     when: async () => lives.length >= 2,
-    extra: { 4242: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
+    extra: { 4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
   });
   // The first table read after the launcher's spawn comes once the wait on the launcher has used its budget, so only the poll after it gets the ceiling
   setProcReader({
@@ -1720,7 +1720,7 @@ test('a decoy port from a cap refusal is not adopted when the relaunch writes no
 test('a launch that changes target says the other game is still running', { timeout: 30000, skip: !isLinux }, async (t) => {
   // A Broforce process outside the instances root is the user's game, and the instance launch leaves it alone
   setProcReader(fakeProcReader({
-    800: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
+    800: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
@@ -1752,7 +1752,7 @@ test('stop_game on the user\'s game with none running signals nothing', { timeou
 // what makes it go away, which the fake /proc reader follows
 function userGameReader(root) {
   const base = fakeProcReader({
-    800: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
+    800: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 100 },
   });
   return {
     ...base,
@@ -1832,7 +1832,7 @@ test('remove is refused while the server is pointed at the user\'s game', { time
 test('a launch onto the user\'s game says the instance\'s game is still running', { timeout: 30000, skip: !isLinux }, async (t) => {
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   setProcReader(fakeProcReader({
-    900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
@@ -1842,10 +1842,10 @@ test('a launch onto the user\'s game says the instance\'s game is still running'
   await fs.writeFile(script, `#!/bin/sh\n: > '${marker}'\nexit 0\n`, { mode: 0o755 });
   process.env.BROFORCE_LAUNCH_CMD = script;
   setProcReader(conditionalProcReader({
-    900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }, {
     when: () => fs.access(marker).then(() => true, () => false),
-    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
+    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
   }));
   t.after(async () => {
     process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
@@ -1862,7 +1862,7 @@ test('a launch onto the user\'s game says the instance\'s game is still running'
 });
 
 function instanceGameUntilStopped(pid) {
-  const base = fakeProcReader({ [pid]: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } });
+  const base = fakeProcReader({ [pid]: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } });
   return {
     ...base,
     async pids() {
@@ -1961,7 +1961,7 @@ test('BROFORCE_STOP_CMD still stops the user\'s game while the instances root is
 
 test('a stop that left a process behind keeps the instance claimed', { timeout: 40000, skip: !isLinux }, async (t) => {
   const workDir = path.join(instanceDir, 'work');
-  setProcReader(fakeProcReader({ 912: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 912: { ...FAKE_GAME, cwd: workDir, startTicks: 100 } }));
   setKillSignaler(() => true);
   setKillTiming(SURVIVOR_KILL_TIMING);
   t.after(clearProcessStubs);
@@ -2049,7 +2049,7 @@ test('a target switch is refused while another tool call on the target is still 
   process.env.BROFORCE_LAUNCH_CMD = script;
   setProcReader(conditionalProcReader({}, {
     when: () => fs.access(marker).then(() => true, () => false),
-    extra: { 801: { comm: LINUX_GAME_COMM, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
+    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 200 } },
   }));
   t.after(async () => {
     process.env.BROFORCE_LAUNCH_CMD = NO_OP_LAUNCH_CMD;
@@ -2080,7 +2080,7 @@ test('a launch that finds its instance running claims it, whoever launched it', 
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
   await fs.writeFile(ownerFile, `${await deadOwnerLine()}\n`);
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   t.after(() => setProcReader(null));
 
   const result = payload(await launch(t));
@@ -2093,7 +2093,7 @@ test('a live claim of a newer wrapper of the session is never written over', { t
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
   await fs.writeFile(ownerFile, `${newer}\n`);
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   t.after(() => setProcReader(null));
 
   assert.equal(await resolveTarget(), 'instance');
@@ -2128,7 +2128,7 @@ test('a game of the instance that comes up after startup is claimed by the next 
   await fs.rm(ownerFile, { force: true });
 
   await fs.writeFile(portFile, String(inspector.port));
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   payload(await handleToolCall({ params: { name: 'ping', arguments: {} } }));
 
   assert.match((await fs.readFile(ownerFile, 'utf8')).trim(), OWNER_LINE_RE);
@@ -2378,7 +2378,7 @@ test('an instances root reported through a symlink is the path the game\'s worki
   });
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   const real = await fs.realpath(root);
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(real, SESSION, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(real, SESSION, 'work'), startTicks: 100 } }));
   t.after(() => setProcReader(null));
 
   assert.equal(await resolveTarget(), 'instance');
@@ -2413,7 +2413,7 @@ test('game_state names the store and build of the game it is pointed at', { time
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(game.port));
   setProcReader(fakeProcReader({
-    900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), exe: path.join(gameDir, 'Broforce.x86_64'), startTicks: 100 },
+    900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), exe: path.join(gameDir, 'Broforce.x86_64'), dirs: [path.join(gameDir, 'Broforce_Data')], startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
@@ -2448,7 +2448,7 @@ test('a hung game is asked for no version, and one that answers later gets its v
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   await fs.writeFile(portFile, String(game.port));
   setProcReader(fakeProcReader({
-    900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
+    900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
   const ask = () => handleToolCall({ params: { name: 'game_state', arguments: {} } });
@@ -2508,7 +2508,7 @@ async function runningInstanceGame() {
   const workDir = path.join(instanceDir, 'work');
   await fs.mkdir(workDir, { recursive: true });
   await fs.writeFile(portFile, String(inspector.port));
-  return { 900: { comm: LINUX_GAME_COMM, cwd: workDir, startTicks: 100 } };
+  return { 900: { ...FAKE_GAME, cwd: workDir, startTicks: 100 } };
 }
 
 async function startSweepBehind(t, release) {

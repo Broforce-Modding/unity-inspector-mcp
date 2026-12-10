@@ -31,7 +31,7 @@ paths:
 
 ## Ownership
 
-- On Linux an instance owns the Broforce process whose `/proc/<pid>/cwd` is its `work/`, and the user's game is any whose cwd is outside the instances root, any at all with no root known. Every detection, start time and kill obeys this.
+- On Linux an instance owns the game process (`game-process.md` › Detection) whose `/proc/<pid>/cwd` is its `work/`, and the user's game is any whose cwd reads outside the instances root, any whose cwd reads at all with no root known; one whose cwd can't be read is nobody's. Every detection, start time and kill obeys this.
 - **Unplaceable instances**: while a launcher is configured and the server cannot place its instances (`unplaceableInstancesReason()`), every Broforce process reads as the user's, another session's included: `stop_game` signals nothing, `launch_game` on `steam` launches and stops nothing, and `gameDataLocations()` derives and remembers nothing.
 
 ## An instance on another machine

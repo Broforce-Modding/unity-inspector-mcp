@@ -6,7 +6,7 @@ import { tmpdir } from 'os';
 import path from 'path';
 
 import { startStubServer, reply } from './support/stub-server.js';
-import { fakeProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, fakeProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
 
 let answer = (request, socket) => reply(socket, request.id, { success: true });
@@ -1736,7 +1736,7 @@ test('a run_test_script canceled during a step\'s wait sends no later step, runs
 
 test('a run canceled inside a simulate_input step cancels the plan in the game, and its cleanup still runs', { timeout: 20000 }, async (t) => {
   startRecording();
-  setProcReader(fakeProcReader({ 900: { comm: 'Broforce.x86_64', cwd: '/game', startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: '/game', startTicks: 100 } }));
   t.after(() => setProcReader(fakeProcReader({})));
   const controller = new AbortController();
   let accepted = false;

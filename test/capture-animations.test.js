@@ -74,11 +74,11 @@ import { framesOf } from '../lib/lockstep.js';
 import { LIVE_SWEEP_SLOT } from '../lib/remote-files.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
 import { startStubServer, reply } from './support/stub-server.js';
-import { fakeProcReader, recordingProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, fakeProcReader, recordingProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
 import { quickAdvances } from './support/advances.js';
 import { answerProbe, answerSpawnSeed, answerSweepHold, isLevelSeed, isLevelSeedHold, isLevelSeedSlice, isLevelUnhook, sweepCeiling, teardownParts } from './support/capture-probe.js';
-import { LINUX_GAME_COMM, setKillSignaler, setProcReader } from '../lib/game-process.js';
+import { setKillSignaler, setProcReader } from '../lib/game-process.js';
 import { SERVER_STOP_GRACE_MS } from '../lib/instance.js';
 
 const UNPLAYED_STATES_PATH = path.join(path.dirname(DEFAULT_STATES_PATH), 'unplayed-states.json');
@@ -4641,7 +4641,7 @@ test('stop_game during a sweep is let through, and the sweep ends game-gone with
   const statesPath = path.join(dir, 'input-states.json');
   await fs.writeFile(statesPath, JSON.stringify({ states: fixtureStates }));
 
-  const processes = { 4242: { comm: LINUX_GAME_COMM, cwd: '/home/someone/games/broforce', startTicks: 100 } };
+  const processes = { 4242: { ...FAKE_GAME, cwd: '/home/someone/games/broforce', startTicks: 100 } };
   const signals = [];
   const { reader, calls } = recordingProcReader(processes);
   setProcReader(reader);

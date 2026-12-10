@@ -6,7 +6,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
-import { recordingKill, recordingProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { reply, startStubServer } from './support/stub-server.js';
 import { answerProbe, sweepCeiling, teardownParts } from './support/capture-probe.js';
@@ -17,9 +17,9 @@ const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'remote-capture-'));
 
 const { handleToolCall, resetTargetResolution, setLaunchResolver, shutdownServer, unityClient } = await import('../index.js');
 const { DEFAULT_TIMEOUT_MS, SCRIPT_NAME } = await import('../lib/animation-capture.js');
-const { LINUX_GAME_COMM, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
+const { setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 
-const LOCAL_GAME = { 4242: { comm: LINUX_GAME_COMM, cwd: '/home/player/Broforce', startTicks: 100 } };
+const LOCAL_GAME = { 4242: { ...FAKE_GAME, cwd: '/home/player/Broforce', startTicks: 100 } };
 
 test.after(async () => {
   unityClient.disconnect();

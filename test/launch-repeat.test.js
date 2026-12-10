@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 import { setTimeout as delay } from 'timers/promises';
 
-import { fakeProcReader, recordingKill } from './support/fake-proc.js';
+import { FAKE_GAME, fakeProcReader, recordingKill } from './support/fake-proc.js';
 import { fakeInspector, useStubLauncher } from './support/stub-launcher.js';
 import { reply, startStubServer } from './support/stub-server.js';
 
@@ -32,7 +32,7 @@ const binDir = path.join(scratch, 'bin');
 const instanceCalls = path.join(instancesRoot, 'calls.log');
 
 const { activeTarget, configureLaunchTiming, handleToolCall, resetTargetResolution, setLaunchResolver, unityClient } = await import('../index.js');
-const { LINUX_GAME_COMM, invalidateGameProcessScan, resetInstanceModeProbe, resolveLaunchCommand, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
+const { invalidateGameProcessScan, resetInstanceModeProbe, resolveLaunchCommand, setKillSignaler, setProcReader } = await import('../lib/game-process.js');
 const { forgetLaunchRecords, lastLaunch, pruneLaunchRecords, setLaunchRecordWriter } = await import('../lib/launch-record.js');
 const { launchOutputFile, launchRecordFile } = await import('../lib/session-stores.js');
 
@@ -57,8 +57,8 @@ async function instanceUp() {
 
 function procTable() {
   const base = fakeProcReader({
-    [STEAM_PID]: { comm: LINUX_GAME_COMM, cwd: '/home/player/Broforce', startTicks: 200 },
-    [INSTANCE_PID]: { comm: LINUX_GAME_COMM, cwd: path.join(instancesRoot, SESSION, 'work'), startTicks: 300 },
+    [STEAM_PID]: { ...FAKE_GAME, cwd: '/home/player/Broforce', startTicks: 200 },
+    [INSTANCE_PID]: { ...FAKE_GAME, cwd: path.join(instancesRoot, SESSION, 'work'), startTicks: 300 },
   });
   return {
     ...base,

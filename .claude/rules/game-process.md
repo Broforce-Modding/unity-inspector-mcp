@@ -23,12 +23,12 @@ paths:
 - **A launch command that `waitsOnExit` writes its stderr to a detached drain** (`lib/stderr-drain.js`), never to a pipe the server reads: what the command starts inherits the stream, so a full unread pipe would block it and the server's exit would turn its next write into a SIGPIPE that can kill the game.
 - The Steam executable (`waitsOnExit` false) runs with every stream closed, since it may become the Steam client.
 - Keep every process the server spawns inheriting the temp folder `useOwnTempDir()` set in `wrapper.js` or `game.js`; only a launch of the user's own game gets the user's temp settings back, through `env: withUserTempDirs()`. Never delete that folder, and keep nothing in it that must outlive 7 days untouched.
-- Bracket the first character and the extension of a macOS `pgrep`/`pkill` pattern (`[B]roforce.*[.]e[x]e`) so the `sh -c` line can't match itself, and verify it with the game closed: it must exit non-zero.
 
 ## Detection
 
-- On Linux every detection, start time and kill goes through `ownedGameProcesses()` (`instances.md` › Ownership), and nothing is ever killed by name.
-- `scanGameProcesses()` and `readEndpointRecord()` memoize for 750ms until `invalidateGameProcessScan()`.
+- A game process is one whose executable is a Broforce player with its `<stem>_Data` folder beside it (on macOS its bundle's `Contents/Resources/Data`), read on Linux through `/proc/<pid>/root`; under Proton that executable is the argv's first element. A process, image or argv name only nominates a candidate, and every detection, start time, log lookup and kill acts on verified pids alone.
+- On Linux every detection, start time and kill goes through `ownedGameProcesses()` (`instances.md` › Ownership).
+- `scanGameProcesses()`, `listedGameProcesses()` and `readEndpointRecord()` memoize for 750ms until `invalidateGameProcessScan()`; a kill off Linux lists with `maxAgeMs: 0`.
 - `sendCommand` declares the game dead only once it saw the process alive during that command.
 
 ## launch_game

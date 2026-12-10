@@ -11,7 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { instanceListJsonl, removeEndpointRecord, seedInstanceDir, useStubLauncher, writeEndpointRecord } from './support/stub-launcher.js';
-import { fakeProcReader, recordingKill, recordingProcReader } from './support/fake-proc.js';
+import { FAKE_GAME, fakeProcReader, recordingKill, recordingProcReader } from './support/fake-proc.js';
 import { RESPAWN_CEILING_MS, RESTART_CEILING_MS, alive, startWrapper } from './support/wrapper-harness.js';
 import { LAUNCHER_QUERY_TIMEOUT_MS } from '../lib/instance.js';
 import { refusedPort, reply, startStubBesideLoopback, startStubServer } from './support/stub-server.js';
@@ -39,7 +39,6 @@ const {
   unityClient,
 } = await import('../index.js');
 const {
-  LINUX_GAME_COMM,
   activeUmmLog,
   gameBuild,
   gameStartTime,
@@ -381,7 +380,7 @@ test('the socket is keyed on the record\'s host, so a local game on the same por
 
   await removeEndpointRecord(instanceDir);
   await fs.writeFile(path.join(instanceDir, 'port'), String(stub.port));
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   await pointClientAtTarget();
   assert.equal(unityClient.port, stub.port);
   assert.equal(unityClient.pointedHost, null);
@@ -1162,7 +1161,7 @@ test('a local instance and a declared remote still end the wait at the first tok
   stub.hello = 'refuse';
   await fs.mkdir(instanceDir, { recursive: true });
   await fs.writeFile(path.join(instanceDir, 'port'), String(stub.port));
-  setProcReader(fakeProcReader({ 900: { comm: LINUX_GAME_COMM, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } }));
   await resolveTarget();
 
   const local = JSON.parse((await calledInTest(t, 'wait_for_game', { interval: 0.05 })).content[0].text);

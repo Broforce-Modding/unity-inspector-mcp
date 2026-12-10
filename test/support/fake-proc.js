@@ -1,5 +1,8 @@
 export const FAKE_BOOT_TIME_MS = Date.parse('2026-01-01T00:00:00Z');
 
+// A native game as /proc shows it: the player's executable, with its data folder beside it among the directories the process sees
+export const FAKE_GAME = { comm: 'Broforce.x86_64', exe: '/opt/Broforce/Broforce.x86_64', dirs: ['/opt/Broforce/Broforce_Data'] };
+
 // A /proc/<pid>/stat line: ppid is field 4 and starttime field 22, with filler in between
 function statLine(pid, comm, ppid, startTicks, state = 'S') {
   return `${pid} (${comm}) ${state} ${ppid} ${Array(17).fill(0).join(' ')} ${startTicks} 0 0\n`;
@@ -35,6 +38,9 @@ export function fakeProcReader(processes, { bootTimeMs = FAKE_BOOT_TIME_MS } = {
     },
     async exe(pid) {
       return entry(pid)?.exe ?? null;
+    },
+    async isDirectory(pid, file) {
+      return entry(pid)?.dirs?.includes(file) ?? false;
     },
     async bootTimeMs() {
       return bootTimeMs;
