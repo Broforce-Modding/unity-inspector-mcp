@@ -81,11 +81,17 @@ test('readScriptSource loads a library script by bare name', async () => {
 const SHIPPED_TEST_SCRIPTS = [
   'bros.json',
   'capture-helpers.json',
+  'compile-retention.json',
+  'component-type-lookup.json',
+  'evaluator-rebuild.json',
+  'evaluator-scene-rebuild.json',
+  'execute-code-cost.json',
   'execute-code-errors.json',
   'execute-code-shapes.json',
   'game-states.json',
   'input.json',
   'inspection.json',
+  'instance-id-lookup.json',
   'levels.json',
   'library-scripts.json',
   'player-states.json',
@@ -96,6 +102,7 @@ const SHIPPED_TEST_SCRIPTS = [
   'scenario-player-join.json',
   'scripts-lifecycle.json',
   'spawning.json',
+  'using-alias.json',
 ];
 
 test('list_test_scripts finds every script shipped in scripts/tests', async () => {

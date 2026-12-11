@@ -1,0 +1,193 @@
+{
+  "name": "Lookups by instance id skip the engine walk",
+  "description": "Loads a probe counting calls of GameObjectInspector.FindByInstanceId, reads an object by path, then three times by its instanceId. Its report gives calls, those the three reads by id made. It opens with the campaign 0 level 2 load and ends, and cleans up, by reloading the level it started in.",
+  "steps": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "instance-id-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public static class UimFindByIdProbe\n{\n    public static int Calls;\n    public static int CallsAfterIdReads;\n\n    public static void Main()\n    {\n        Calls = 0;\n        CallsAfterIdReads = -1;\n        var target = AccessTools.Method(typeof(GameObjectInspector), \"FindByInstanceId\");\n        ScriptContext.Harmony.Patch(target, prefix: new HarmonyMethod(typeof(UimFindByIdProbe).GetMethod(\"Count\")));\n        var live = new GameObject(\"UimIdProbeLive\");\n        live.AddComponent<BoxCollider>();\n        ScriptContext.GameObjects.Add(live);\n    }\n\n    public static void Count()\n    {\n        Calls++;\n    }\n}\n",
+        "name": "instance-id-probe"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return GameObject.Find(\"UimIdProbeLive\").GetInstanceID();"
+      },
+      "save": "goId",
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "inspect_gameobject",
+      "params": {
+        "path": "UimIdProbeLive"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"instanceId\": {{goId}}"
+        ]
+      }
+    },
+    {
+      "command": "inspect_component",
+      "params": {
+        "instanceId": "{{goId}}",
+        "componentType": "BoxCollider"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"instanceId\": {{goId}}",
+          "\"isTrigger\""
+        ]
+      }
+    },
+    {
+      "command": "inspect_component",
+      "params": {
+        "instanceId": "{{goId}}",
+        "componentType": "BoxCollider"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"instanceId\": {{goId}}",
+          "\"isTrigger\""
+        ]
+      }
+    },
+    {
+      "command": "inspect_component",
+      "params": {
+        "instanceId": "{{goId}}",
+        "componentType": "BoxCollider"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"instanceId\": {{goId}}",
+          "\"isTrigger\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimFindByIdProbe.CallsAfterIdReads = UimFindByIdProbe.Calls;\nreturn \"counted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "counted"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var r = new Newtonsoft.Json.Linq.JObject();\nr[\"calls\"] = UimFindByIdProbe.CallsAfterIdReads;\nreturn r.ToString(Newtonsoft.Json.Formatting.None);"
+      },
+      "report": true,
+      "expect": {
+        "success": true,
+        "contains": [
+          "calls"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "instance-id-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

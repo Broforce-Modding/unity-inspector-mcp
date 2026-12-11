@@ -1,0 +1,406 @@
+{
+  "name": "Scene loads rebuild the code evaluator when due",
+  "description": "Reads the identity of CodeExecutor's Evaluator through reflection, with rebuildDue where the build has it, across a go_to_level after a script unload, across one after an execute_code redeclaration of a type, and across an unheld take with a read, a script load, a press plan, the script's unload and a second press plan, read at its start and end. Its report gives unload, redeclare and take, each with the identity readings and changed, true when they differ. It opens with the campaign 0 level 2 load and ends, and cleans up, by reloading the level it started in.",
+  "steps": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-a"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-watch"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimSceneRebuildA\n{\n    public static void Main()\n    {\n    }\n}\n",
+        "name": "evaluator-scene-rebuild-a"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-a"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "unloadBefore",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "unloadAfter",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public class UimSceneRebuildDecl { public int[] B = new int[1]; }"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "public class UimSceneRebuildDecl { public int[] B = new int[2]; }"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "declBefore",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 0
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "declAfter",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "takeStart",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "read": [
+        {
+          "name": "dt",
+          "of": "type:UnityEngine.Time",
+          "path": "fixedDeltaTime"
+        }
+      ],
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"dt\""
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimSceneRebuildWatch\n{\n    public static void Main()\n    {\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "evaluator-scene-rebuild-watch"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "simulate_input",
+      "params": {
+        "action": "right",
+        "duration": 1000
+      },
+      "until": {
+        "timeout": 10,
+        "interval": 1
+      },
+      "expect": {
+        "contains": [
+          "\"framesRead\": "
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-watch"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "simulate_input",
+      "params": {
+        "action": "left",
+        "duration": 500
+      },
+      "expect": {
+        "contains": [
+          "\"framesRead\": "
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var BF = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;\nvar t = typeof(Unity_Inspector_Mod.CodeExecutor);\nobject ev = t.GetField(\"evaluator\", BF).GetValue(null);\nvar df = t.GetField(\"rebuildDue\", BF);\nbool due = df != null && (bool)df.GetValue(null);\nreturn \"{\\\"ev\\\":\" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(ev) + \",\\\"due\\\":\" + (due ? \"true\" : \"false\") + \"}\";"
+      },
+      "save": "takeEnd",
+      "expect": {
+        "success": true,
+        "contains": [
+          "due"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return \"{\\\"unload\\\":{\\\"dueBefore\\\":{{unloadBefore.due}},\\\"evBefore\\\":{{unloadBefore.ev}},\\\"evAfter\\\":{{unloadAfter.ev}},\\\"changed\\\":\" + (({{unloadBefore.ev}}) != ({{unloadAfter.ev}}) ? \"true\" : \"false\") + \"},\\\"redeclare\\\":{\\\"dueBefore\\\":{{declBefore.due}},\\\"evBefore\\\":{{declBefore.ev}},\\\"evAfter\\\":{{declAfter.ev}},\\\"changed\\\":\" + (({{declBefore.ev}}) != ({{declAfter.ev}}) ? \"true\" : \"false\") + \"},\\\"take\\\":{\\\"evStart\\\":{{takeStart.ev}},\\\"evEnd\\\":{{takeEnd.ev}},\\\"changed\\\":\" + (({{takeStart.ev}}) != ({{takeEnd.ev}}) ? \"true\" : \"false\") + \"}}\";"
+      },
+      "report": true,
+      "expect": {
+        "success": true,
+        "contains": [
+          "unload",
+          "redeclare",
+          "take"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-a"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-scene-rebuild-watch"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

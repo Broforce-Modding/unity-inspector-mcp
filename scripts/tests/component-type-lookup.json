@@ -1,0 +1,253 @@
+{
+  "name": "Component type lookups survive execute_code compiles",
+  "description": "Loads a probe counting the assembly reads of GameObjectInspector's type scan (GetTypesSafely), resolves BoxCollider through query_gameobjects, runs as many more execute_code calls as the compiles arg names, each leaving an eval assembly, and resolves it three times again. Its report gives marked, the reads the first lookup made, and scans, those the three lookups after the compiles made. It opens with the campaign 0 level 2 load and ends, and cleans up, by reloading the level it started in.",
+  "args": {
+    "compiles": {
+      "default": 20,
+      "description": "execute_code calls between the first lookup and the three after it"
+    }
+  },
+  "steps": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "type-scan-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"type-scan.fills\", null);\nreturn \"restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public static class UimTypeScanProbe\n{\n    public static int Calls;\n    public static int Marked;\n    public static int ScansAfterCompiles;\n\n    public static void Main()\n    {\n        Calls = 0;\n        Marked = 0;\n        ScansAfterCompiles = -1;\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(GameObjectInspector), \"GetTypesSafely\"), prefix: new HarmonyMethod(typeof(UimTypeScanProbe).GetMethod(\"Count\")));\n        var host = new GameObject(\"UimTypeScanCollider\");\n        host.AddComponent<BoxCollider>();\n        ScriptContext.GameObjects.Add(host);\n    }\n\n    public static void Count()\n    {\n        Calls++;\n    }\n}\n",
+        "name": "type-scan-probe"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "query_gameobjects",
+      "params": {
+        "componentType": "BoxCollider",
+        "namePattern": "UimTypeScan*"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"UimTypeScanCollider\"",
+          "\"resolvedType\": \"UnityEngine.BoxCollider\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimTypeScanProbe.Marked = UimTypeScanProbe.Calls;\nreturn \"marked\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = AppDomain.CurrentDomain;\nint n = (int)(d.GetData(\"type-scan.fills\") ?? 0) + 1;\nd.SetData(\"type-scan.fills\", n);\nif (n < {{compiles}}) return \"waiting: \" + n + \" compiles\";\nd.SetData(\"type-scan.fills\", null);\nreturn \"filled \" + n + \" compiles\";"
+      },
+      "until": {
+        "timeout": 120,
+        "interval": 0.05
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "filled"
+        ]
+      }
+    },
+    {
+      "command": "query_gameobjects",
+      "params": {
+        "componentType": "BoxCollider",
+        "namePattern": "UimTypeScan*"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"UimTypeScanCollider\""
+        ]
+      }
+    },
+    {
+      "command": "query_gameobjects",
+      "params": {
+        "componentType": "BoxCollider",
+        "namePattern": "UimTypeScan*"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"UimTypeScanCollider\""
+        ]
+      }
+    },
+    {
+      "command": "query_gameobjects",
+      "params": {
+        "componentType": "BoxCollider",
+        "namePattern": "UimTypeScan*"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"UimTypeScanCollider\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimTypeScanProbe.ScansAfterCompiles = UimTypeScanProbe.Calls - UimTypeScanProbe.Marked;\nreturn \"counted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "counted"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "report": true,
+      "params": {
+        "code": "var r = new Newtonsoft.Json.Linq.JObject();\nr[\"marked\"] = UimTypeScanProbe.Marked;\nr[\"scans\"] = UimTypeScanProbe.ScansAfterCompiles;\nreturn r.ToString(Newtonsoft.Json.Formatting.None);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked",
+          "scans"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"type-scan.fills\", null);\nreturn \"restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "type-scan-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"type-scan.fills\", null);\nreturn \"restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

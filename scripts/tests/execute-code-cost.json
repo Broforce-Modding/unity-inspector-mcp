@@ -1,0 +1,169 @@
+{
+  "name": "execute_code's eval assembly walk after many compiles",
+  "description": "Loads a probe counting calls of ScriptCompiler.SafeAssemblyName, which a walk over earlier compiles' eval assemblies calls once per assembly, and counts the calls one trivial execute_code makes, then again after as many more execute_code calls as the fillers arg names, each leaving an eval assembly. Its report gives earlyCalls, lateCalls and compiles, the fillers run between them.",
+  "args": {
+    "fillers": {
+      "default": 100,
+      "description": "trivial compiles between the two counts"
+    }
+  },
+  "steps": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "execute-code-cost-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"execute-code-cost.fills\", null);\nreturn \"slot cleared\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "slot cleared"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public static class UimEvalWalkProbe\n{\n    public static int Calls;\n    public static int Start;\n    public static int Early;\n    public static int Late;\n\n    public static void Main()\n    {\n        Calls = 0;\n        Early = -1;\n        Late = -1;\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(Unity_Inspector_Mod.ScriptCompiler), \"SafeAssemblyName\"), prefix: new HarmonyMethod(typeof(UimEvalWalkProbe).GetMethod(\"Count\")));\n    }\n\n    public static void Count()\n    {\n        Calls++;\n    }\n}\n",
+        "name": "execute-code-cost-probe"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalWalkProbe.Start = UimEvalWalkProbe.Calls;\nreturn \"marked\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalWalkProbe.Early = UimEvalWalkProbe.Calls - UimEvalWalkProbe.Start;\nreturn \"counted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "counted"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = AppDomain.CurrentDomain;\nint n = (int)(d.GetData(\"execute-code-cost.fills\") ?? 0) + 1;\nd.SetData(\"execute-code-cost.fills\", n);\nif (n < {{fillers}}) return \"waiting: \" + n + \" compiles\";\nreturn \"filled \" + n + \" compiles\";"
+      },
+      "until": {
+        "timeout": 120,
+        "interval": 0.05
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "filled"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalWalkProbe.Start = UimEvalWalkProbe.Calls;\nreturn \"marked\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalWalkProbe.Late = UimEvalWalkProbe.Calls - UimEvalWalkProbe.Start;\nreturn \"counted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "counted"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "report": true,
+      "params": {
+        "code": "var r = new Newtonsoft.Json.Linq.JObject();\nr[\"earlyCalls\"] = UimEvalWalkProbe.Early;\nr[\"lateCalls\"] = UimEvalWalkProbe.Late;\nr[\"compiles\"] = (int)AppDomain.CurrentDomain.GetData(\"execute-code-cost.fills\");\nAppDomain.CurrentDomain.SetData(\"execute-code-cost.fills\", null);\nreturn r.ToString(Newtonsoft.Json.Formatting.None);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "earlyCalls",
+          "lateCalls",
+          "compiles"
+        ]
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "execute-code-cost-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"execute-code-cost.fills\", null);\nreturn \"slot cleared\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "slot cleared"
+        ]
+      }
+    }
+  ]
+}

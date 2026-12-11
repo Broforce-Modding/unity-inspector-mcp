@@ -1,0 +1,419 @@
+{
+  "name": "Using aliases die with their unloaded script",
+  "description": "Records execute_code using aliases to a script type, a script namespace and a generic over a script type, then unloads the scripts. A probe's Harmony postfix on CodeExecutor.ExecuteOnMainThread keeps the reply of each execute_code step marked with a case comment. Its report gives, per case, failed, error, internal and result: the uses and typeofs of each dead alias, and a second declaration of each alias name; and deadUsings, the recorded usings naming an unloaded script's types. It opens with the campaign 0 level 2 load, removes its own recorded usings at its start and end, and ends, and cleans up, by reloading the level it started in.",
+  "hold": true,
+  "steps": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var f = typeof(Unity_Inspector_Mod.CodeExecutor).GetField(\"recordedUsings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n((List<string>)f.GetValue(null)).RemoveAll(u => u.Contains(\"UimAlias\"));\ntypeof(Unity_Inspector_Mod.CodeExecutor).GetMethod(\"DiscardEvaluator\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, null);\nreturn \"usings restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": \"usings restored\","
+        ],
+        "notContains": [
+          "failed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-target"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-sibling"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimUsingAliasProbe\n{\n    private static System.Collections.Generic.Dictionary<string, Newtonsoft.Json.Linq.JObject> cases;\n\n    public static void Main()\n    {\n        cases = new System.Collections.Generic.Dictionary<string, Newtonsoft.Json.Linq.JObject>();\n        ScriptContext.Harmony.Patch(AccessTools.Method(typeof(Unity_Inspector_Mod.CodeExecutor), \"ExecuteOnMainThread\"), postfix: new HarmonyMethod(typeof(UimUsingAliasProbe).GetMethod(\"Capture\")));\n    }\n\n    public static void Capture(string code, object __result)\n    {\n        try\n        {\n            if (code == null || __result == null) return;\n            int at = code.LastIndexOf(\"/* case:\");\n            if (at < 0) return;\n            int end = code.IndexOf(\" */\", at);\n            var reply = Newtonsoft.Json.Linq.JObject.FromObject(__result);\n            var error = reply[\"error\"];\n            string errorText = error == null || error.Type == Newtonsoft.Json.Linq.JTokenType.Null ? null : error.ToString();\n            var entry = new Newtonsoft.Json.Linq.JObject();\n            entry[\"failed\"] = !(bool)reply[\"success\"];\n            entry[\"error\"] = errorText;\n            entry[\"internal\"] = errorText != null && errorText.Contains(\"InternalErrorException\");\n            entry[\"result\"] = reply[\"result\"];\n            cases[code.Substring(at + 8, end - at - 8)] = entry;\n        }\n        catch (Exception) { }\n    }\n\n    public static string Report()\n    {\n        var r = new Newtonsoft.Json.Linq.JObject();\n        foreach (var pair in cases) r[pair.Key] = pair.Value;\n        var field = typeof(Unity_Inspector_Mod.CodeExecutor).GetField(\"recordedUsings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n        int dead = 0;\n        foreach (var u in (System.Collections.Generic.List<string>)field.GetValue(null))\n        {\n            if (u.Contains(\"UimAliasTarget\") || u.Contains(\"UimAliasNsRoot\") || u.Contains(\"UimAliasBox\")) dead++;\n        }\n        r[\"deadUsings\"] = dead;\n        return r.ToString(Newtonsoft.Json.Formatting.None);\n    }\n}\n",
+        "name": "using-alias-probe"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public static class UimAliasTarget { public static int UimAliasSeven() { return 7; } }\n",
+        "name": "using-alias-target"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "no Main() found"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "namespace UimAliasNsRoot { public static class UimAliasInner { public static int UimAliasSeven() { return 7; } } }\npublic class UimAliasBox { public int UimAliasSeven() { return 7; } }\n",
+        "name": "using-alias-sibling"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "no Main() found"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasType = UimAliasTarget;\nreturn UimAliasType.UimAliasSeven();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 7,"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasNs = UimAliasNsRoot;\nreturn UimAliasNs.UimAliasInner.UimAliasSeven();"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 7,"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasList = System.Collections.Generic.List<UimAliasBox>;\nreturn new UimAliasList { new UimAliasBox() }.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": 1,"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-target"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-sibling"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimAliasType.UimAliasSeven(); /* case:typeCall */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimAliasType.UimAliasSeven() + 1; /* case:typeExpression */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var uimAliasQ = UimAliasType.UimAliasSeven(); return uimAliasQ; /* case:typeLocal */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return typeof(UimAliasType).FullName; /* case:typeTypeof */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimAliasNs.UimAliasInner.UimAliasSeven(); /* case:nsUse */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return typeof(UimAliasNs.UimAliasInner).FullName; /* case:nsTypeof */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return new UimAliasList().Count; /* case:genericNew */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return typeof(UimAliasList).FullName; /* case:genericTypeof */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasType = System.Text.StringBuilder;\nreturn new UimAliasType(\"x\").ToString(); /* case:typeRedeclare */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasNs = System.Text;\nreturn new UimAliasNs.StringBuilder(\"y\").ToString(); /* case:nsRedeclare */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "using UimAliasList = System.Collections.Generic.List<int>;\nreturn new UimAliasList { 1, 2 }.Count; /* case:genericRedeclare */"
+      },
+      "expect": {
+        "contains": [
+          "\"success\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimUsingAliasProbe.Report();"
+      },
+      "report": true,
+      "expect": {
+        "success": true,
+        "contains": [
+          "typeCall",
+          "genericTypeof",
+          "typeRedeclare",
+          "deadUsings"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var f = typeof(Unity_Inspector_Mod.CodeExecutor).GetField(\"recordedUsings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n((List<string>)f.GetValue(null)).RemoveAll(u => u.Contains(\"UimAlias\"));\ntypeof(Unity_Inspector_Mod.CodeExecutor).GetMethod(\"DiscardEvaluator\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, null);\nreturn \"usings restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": \"usings restored\","
+        ],
+        "notContains": [
+          "failed"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-target"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-sibling"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "using-alias-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var f = typeof(Unity_Inspector_Mod.CodeExecutor).GetField(\"recordedUsings\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);\n((List<string>)f.GetValue(null)).RemoveAll(u => u.Contains(\"UimAlias\"));\ntypeof(Unity_Inspector_Mod.CodeExecutor).GetMethod(\"DiscardEvaluator\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).Invoke(null, null);\nreturn \"usings restored\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"result\": \"usings restored\","
+        ],
+        "notContains": [
+          "failed"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

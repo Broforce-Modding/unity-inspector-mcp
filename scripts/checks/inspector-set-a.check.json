@@ -18,6 +18,200 @@
     {
       "id": "input",
       "script": "input"
+    },
+    {
+      "id": "instance-id-lookup",
+      "script": "instance-id-lookup",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.calls",
+          "op": "equals",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "evaluator-rebuild",
+      "script": "evaluator-rebuild",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.builds",
+          "op": "equals",
+          "value": 0
+        },
+        {
+          "on": "*",
+          "path": "report.heldBuilds",
+          "op": "equals",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "using-alias",
+      "script": "using-alias",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.typeCall.error",
+          "op": "contains",
+          "value": "error CS0103: The name `UimAliasType'"
+        },
+        {
+          "on": "*",
+          "path": "report.typeExpression.error",
+          "op": "contains",
+          "value": "error CS0103: The name `UimAliasType'"
+        },
+        {
+          "on": "*",
+          "path": "report.typeLocal.error",
+          "op": "contains",
+          "value": "error CS0103: The name `UimAliasType'"
+        },
+        {
+          "on": "*",
+          "path": "report.typeTypeof.error",
+          "op": "contains",
+          "value": "error CS0246: The type or namespace name `UimAliasType'"
+        },
+        {
+          "on": "*",
+          "path": "report.nsUse.error",
+          "op": "contains",
+          "value": "error CS0103: The name `UimAliasNs'"
+        },
+        {
+          "on": "*",
+          "path": "report.nsTypeof.error",
+          "op": "contains",
+          "value": "error CS0246: The type or namespace name `UimAliasNs'"
+        },
+        {
+          "on": "*",
+          "path": "report.genericNew.error",
+          "op": "contains",
+          "value": "error CS0246: The type or namespace name `UimAliasList'"
+        },
+        {
+          "on": "*",
+          "path": "report.genericTypeof.error",
+          "op": "contains",
+          "value": "error CS0246: The type or namespace name `UimAliasList'"
+        },
+        {
+          "on": "*",
+          "path": "report.typeTypeof.internal",
+          "op": "equals",
+          "value": false
+        },
+        {
+          "on": "*",
+          "path": "report.genericTypeof.internal",
+          "op": "equals",
+          "value": false
+        },
+        {
+          "on": "*",
+          "path": "report.typeRedeclare.failed",
+          "op": "equals",
+          "value": false
+        },
+        {
+          "on": "*",
+          "path": "report.nsRedeclare.failed",
+          "op": "equals",
+          "value": false
+        },
+        {
+          "on": "*",
+          "path": "report.genericRedeclare.failed",
+          "op": "equals",
+          "value": false
+        },
+        {
+          "on": "*",
+          "path": "report.deadUsings",
+          "op": "equals",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "component-type-lookup",
+      "script": "component-type-lookup",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.marked",
+          "op": ">=",
+          "value": 1
+        },
+        {
+          "on": "*",
+          "path": "report.scans",
+          "op": "equals",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "evaluator-scene-rebuild",
+      "script": "evaluator-scene-rebuild",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.unload.changed",
+          "op": "equals",
+          "value": true
+        },
+        {
+          "on": "*",
+          "path": "report.redeclare.changed",
+          "op": "equals",
+          "value": true
+        },
+        {
+          "on": "*",
+          "path": "report.take.changed",
+          "op": "equals",
+          "value": false
+        }
+      ]
+    },
+    {
+      "id": "compile-retention",
+      "script": "compile-retention",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.perCompileMB",
+          "op": "<=",
+          "value": 3
+        }
+      ]
+    },
+    {
+      "id": "execute-code-cost",
+      "script": "execute-code-cost",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.earlyCalls",
+          "op": ">=",
+          "value": 1
+        },
+        {
+          "on": "*",
+          "path": "report.lateCalls",
+          "op": "<=",
+          "to": {
+            "path": "report.earlyCalls"
+          }
+        }
+      ]
     }
   ]
 }

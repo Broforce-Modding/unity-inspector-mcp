@@ -1,0 +1,363 @@
+{
+  "name": "Script compiles leave little in memory",
+  "description": "Holds the run in lockstep on campaign 0 level 2, compiles the waitFor watcher source (its ReadPath, BroMakerIssues and Conditions includes) once with compileOnly to warm the compiler, then ten times more, reading GC.GetTotalMemory(true) after the warm-up and after each compile. Its report gives compiles, beforeMB, afterMB, deltasMB, each compile's change in the heap, and perCompileMB, their median: the game's collector keeps a dead compile's graph, up to about 23 MB, through some readings, which moves single changes but not the median. It opens with the campaign 0 level 2 load and ends, and cleans up, by reloading the level it started in.",
+  "hold": true,
+  "steps": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"compile-retention.readings\", null);\nreturn \"slot cleared\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "slot cleared"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = new System.Collections.Generic.List<long>();\nreadings.Add(GC.GetTotalMemory(true));\nAppDomain.CurrentDomain.SetData(\"compile-retention.readings\", readings);\nreturn \"measured 1\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 1"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 2"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 3"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 4"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 5"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 6"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 7"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 8"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 9"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 10"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRetentionWatcher\n{\n    public static void Main()\n    {\n        Conditions.Arm(ScriptContext.GetArg(\"cond\", \"\"), ScriptContext.GetArg(\"object\", \"\"), ScriptContext.GameObjects);\n    }\n\n    // #include ReadPath\n    // #include BroMakerIssues\n    // #include Conditions\n}\n",
+        "name": "compile-retention-watcher",
+        "compileOnly": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nreadings.Add(GC.GetTotalMemory(true));\nreturn \"measured \" + readings.Count;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "measured 11"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "report": true,
+      "params": {
+        "code": "var readings = (System.Collections.Generic.List<long>)AppDomain.CurrentDomain.GetData(\"compile-retention.readings\");\nAppDomain.CurrentDomain.SetData(\"compile-retention.readings\", null);\nvar sorted = new System.Collections.Generic.List<double>();\nvar deltas = new Newtonsoft.Json.Linq.JArray();\nfor (int i = 1; i < readings.Count; i++) {\n  double mb = (readings[i] - readings[i - 1]) / 1048576.0;\n  sorted.Add(mb);\n  deltas.Add(System.Math.Round(mb, 2));\n}\nsorted.Sort();\nint n = sorted.Count;\nvar r = new Newtonsoft.Json.Linq.JObject();\nr[\"compiles\"] = n;\nr[\"beforeMB\"] = System.Math.Round(readings[0] / 1048576.0, 2);\nr[\"afterMB\"] = System.Math.Round(readings[n] / 1048576.0, 2);\nr[\"deltasMB\"] = deltas;\nr[\"perCompileMB\"] = System.Math.Round((sorted[(n - 1) / 2] + sorted[n / 2]) / 2, 2);\nreturn r.ToString(Newtonsoft.Json.Formatting.None);"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "compiles",
+          "beforeMB",
+          "afterMB",
+          "deltasMB",
+          "perCompileMB"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "AppDomain.CurrentDomain.SetData(\"compile-retention.readings\", null);\nreturn \"slot cleared\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "slot cleared"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

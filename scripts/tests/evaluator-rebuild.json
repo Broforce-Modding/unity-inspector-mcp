@@ -1,0 +1,229 @@
+{
+  "name": "Script unloads keep the code evaluator",
+  "description": "Reads whether the code evaluator was rebuilt, by whether CodeExecutor's Evaluator is still the object a probe script read before. Its report gives builds, 1 when the Evaluator was rebuilt over a script's load and unload and an execute_code naming nothing of it, else 0; and heldBuilds, the same over a waitFor step and a read step in a held run. It opens with the campaign 0 level 2 load and ends, and cleans up, by reloading the level it started in.",
+  "hold": true,
+  "steps": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-rebuild-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-rebuild-a"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "int campaign = 0, level = 1;\nif (LevelSelectionController.IsCampaignScene && LevelSelectionController.currentCampaign != null) {\n  var all = typeof(Unity_Inspector_Mod.StateModifier).GetField(\"CampaignNames\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).GetValue(null) as string[];\n  for (int i = 0; i < all.Length; i++) if (string.Equals(all[i], LevelSelectionController.currentCampaign.name, System.StringComparison.OrdinalIgnoreCase)) { campaign = i; level = LevelSelectionController.CurrentLevelNum; }\n}\nreturn \"{\\\"campaign\\\": \" + campaign + \", \\\"level\\\": \" + level + \"}\";"
+      },
+      "save": "startLevel",
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"campaign\": ",
+          "\"level\": "
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimEvalBuildProbe\n{\n    public static int BuildsAfterUnload;\n    private static System.Reflection.FieldInfo evaluator;\n    private static object marked;\n\n    public static void Main()\n    {\n        BuildsAfterUnload = -1;\n        marked = null;\n        evaluator = AccessTools.Field(typeof(Unity_Inspector_Mod.CodeExecutor), \"evaluator\");\n    }\n\n    public static void Mark()\n    {\n        marked = evaluator.GetValue(null);\n    }\n\n    public static int Rebuilt()\n    {\n        return object.ReferenceEquals(evaluator.GetValue(null), marked) ? 0 : 1;\n    }\n\n    public static string Report()\n    {\n        var r = new Newtonsoft.Json.Linq.JObject();\n        r[\"builds\"] = BuildsAfterUnload;\n        r[\"heldBuilds\"] = Rebuilt();\n        return r.ToString(Newtonsoft.Json.Formatting.None);\n    }\n}\n",
+        "name": "evaluator-rebuild-probe"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalBuildProbe.Mark();\nreturn \"marked\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "source": "public class UimRebuildStale\n{\n    public static int Get()\n    {\n        return 1;\n    }\n}\n",
+        "name": "evaluator-rebuild-a"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-rebuild-a"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalBuildProbe.BuildsAfterUnload = UimEvalBuildProbe.Rebuilt();\nreturn \"counted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "counted"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "UimEvalBuildProbe.Mark();\nreturn \"marked\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "marked"
+        ]
+      }
+    },
+    {
+      "waitFor": {
+        "cond": {
+          "of": "type:UnityEngine.Time",
+          "path": "fixedDeltaTime",
+          "op": ">",
+          "value": 0
+        },
+        "within": 5
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "read": [
+        {
+          "name": "dt",
+          "of": "type:UnityEngine.Time",
+          "path": "fixedDeltaTime"
+        }
+      ],
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"dt\""
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return UimEvalBuildProbe.Report();"
+      },
+      "report": true,
+      "expect": {
+        "success": true,
+        "contains": [
+          "builds",
+          "heldBuilds"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-rebuild-a"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "evaluator-rebuild-probe"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": "{{startLevel.campaign}}",
+        "levelIndex": "{{startLevel.level}}"
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}
