@@ -11,7 +11,7 @@ import { line, member } from './support/csharp-member.js';
 const { readScriptSource } = await import('../lib/script-library.js');
 const { classSource } = await import('../lib/script-include.js');
 
-const SLOT_SCRIPTS = ['find-by-type', 'trace-method-calls', 'spawn-capture', 'dump-harmony-patches'];
+const SLOT_SCRIPTS = ['find-by-type', 'trace-method-calls', 'spawn-capture', 'dump-harmony-patches', 'scenario-level-run'];
 
 const counted = async (script, name) => {
   const found = member((await readScriptSource(script)).source, 'static Type FindType(');
@@ -39,6 +39,13 @@ ${member(source, 'private static Type[] TypesOf(').replace('assembly.GetTypes()'
 }
 `;
 
+const levelSeedCopy = (source) => `public static class SeedCopy
+{
+${[...source.matchAll(/^ {4}public const string \w+ = "[^"]*";$/gm)].map((m) => m[0]).join('\n')}
+${member(source, 'static List<Type> TypesOf(').replace(/^ {4}\w+ static List<Type> TypesOf\(/m, '    public static List<Type> TypesOf(').replace('assembly.GetTypes()', 'Listing.Of(assembly)')}
+}
+`;
+
 const harness = async () => `using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -58,6 +65,7 @@ public static class Listing
 ${await counted('trace-method-calls', 'TraceCopy')}
 ${await counted('spawn-capture', 'SpawnCopy')}
 ${readPathCopy(classSource('ReadPath'))}
+${levelSeedCopy(classSource('LevelSeed'))}
 public static class Harness
 {
     public static void Main(string[] args)
@@ -71,6 +79,7 @@ public static class Harness
             { "trace", () => TraceCopy.FindType("Loose", out refusal) == null ? refusal : "found" },
             { "spawn", () => SpawnCopy.FindType("Loose", out refusal) == null ? refusal : "found" },
             { "readpath", () => "found " + PathCopy.Found("Loose") },
+            { "seed", () => "found " + AppDomain.CurrentDomain.GetAssemblies().Sum(assembly => SeedCopy.TypesOf(assembly).Count(type => type.Name == "Loose")) },
         };
         Dictionary<Assembly, int> first = null;
         foreach (string caller in args[1].Split(','))
@@ -93,7 +102,7 @@ public static class Harness
 
 const skip = ['mono', 'mcs'].every((tool) => spawnSync('which', [tool]).status === 0) ? false : 'needs mono and mcs';
 
-test('type-name misses through different scripts and ReadPath list each file assembly once between them, a script-compiled one on each script, and one whose types fail to load once, its loadable types found by ReadPath alone', { skip }, async (t) => {
+test('type-name misses through different scripts, ReadPath and LevelSeed list each file assembly once between them, a script-compiled one on each script and LevelSeed walk, and one whose types fail to load once, its loadable types found by ReadPath and LevelSeed alone', { skip }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'type-listing-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const run = (command, args) => {
@@ -125,9 +134,17 @@ test('type-name misses through different scripts and ReadPath list each file ass
     'script assembly listed: 0 then 1',
     ...counts.slice(1),
   ]);
+  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'seed,readpath,trace']).trim().split('\n'), [
+    'seed: found 1',
+    'readpath: found 1',
+    'trace: Type not found: Loose',
+    counts[0],
+    'script assembly listed: 1 then 1',
+    ...counts.slice(1),
+  ]);
 });
 
-test('ReadPath and every library script listing types by name read and write the one AppDomain slot only under the same name and type', async () => {
+test('ReadPath, LevelSeed and every library script listing types read and write the one AppDomain slot only under the same name and type', async () => {
   const slots = {};
   for (const script of SLOT_SCRIPTS) {
     const { source } = await readScriptSource(script);
@@ -136,27 +153,33 @@ test('ReadPath and every library script listing types by name read and write the
       ...[...source.matchAll(/\.SetData\("([^"]+)"(?:, \w+ = new ([^;]+)\(\)\);)?/g)].map((m) => `write ${m[1]}: ${m[2] ?? 'unchecked'}`),
     ];
   }
-  const readPath = classSource('ReadPath');
-  const name = /public const string AssemblyTypesSlot = "([^"]+)";/.exec(readPath)?.[1];
-  slots.ReadPath = [
-    ...[...readPath.matchAll(/\.GetData\(AssemblyTypesSlot\)(?: as ([^;]+);)?/g)].map((m) => `read ${name}: ${m[1] ?? 'unchecked'}`),
-    ...[...readPath.matchAll(/\.SetData\(AssemblyTypesSlot(?:, \w+ = new ([^;]+)\(\)\);)?/g)].map((m) => `write ${name}: ${m[1] ?? 'unchecked'}`),
-  ];
+  for (const include of ['ReadPath', 'LevelSeed']) {
+    const source = classSource(include);
+    const name = /public const string AssemblyTypesSlot = "([^"]+)";/.exec(source)?.[1];
+    slots[include] = [
+      ...[...source.matchAll(/\.GetData\(AssemblyTypesSlot\)(?: as ([^;]+);)?/g)].map((m) => `read ${name}: ${m[1] ?? 'unchecked'}`),
+      ...[...source.matchAll(/\.SetData\(AssemblyTypesSlot(?:, \w+ = new ([^;]+)\(\)\);)?/g)].map((m) => `write ${name}: ${m[1] ?? 'unchecked'}`),
+    ];
+  }
   const [read] = slots[SLOT_SCRIPTS[0]];
   const slot = read?.replace(/^read /, '');
-  assert.deepEqual(slots, Object.fromEntries([...SLOT_SCRIPTS, 'ReadPath'].map((script) => [script, [`read ${slot}`, `write ${slot}`]])));
+  assert.deepEqual(slots, Object.fromEntries([...SLOT_SCRIPTS, 'ReadPath', 'LevelSeed'].map((script) => [script, [`read ${slot}`, `write ${slot}`]])));
 });
 
-test('the test scripts\' and library scripts\' C# looks a type up by name without Harmony\'s TypeByName, and a step listing every assembly\'s types reads them from the shared slot', () => {
+test('the server\'s game-side C#, the test scripts\' and the library scripts\' C# look a type up by name without Harmony\'s TypeByName, a source listing an assembly\'s types names the shared slot, and a step listing every assembly\'s types reads them from it', () => {
   const scripts = fileURLToPath(new URL('../scripts/', import.meta.url));
+  const lib = fileURLToPath(new URL('../lib/', import.meta.url));
   const strings = (value) => (typeof value === 'string' ? [value] : Object.values(value ?? {}).flatMap((each) => (typeof each === 'object' || typeof each === 'string' ? strings(each) : [])));
   const sources = [
     ...readdirSync(join(scripts, 'csharp')).filter((file) => file.endsWith('.cs')).map((file) => [`csharp/${file}`, readFileSync(join(scripts, 'csharp', file), 'utf-8')]),
+    ...readdirSync(lib, { recursive: true }).filter((file) => file.endsWith('.cs')).map((file) => [`lib/${file.replaceAll('\\', '/')}`, readFileSync(join(lib, file), 'utf-8')]),
     ...readdirSync(scripts, { recursive: true }).filter((file) => /^(tests|checks)\/.*\.json$/.test(file.replaceAll('\\', '/')))
       .flatMap((file) => strings(JSON.parse(readFileSync(join(scripts, file), 'utf-8'))).map((code) => [file, code])),
   ];
   const harmonyWalks = sources.filter(([, code]) => /AccessTools\.(TypeByName|AllTypes)\b/.test(code)).map(([file]) => file);
   const unslotted = sources.filter(([file, code]) => file.endsWith('.json') && /GetAssemblies\(\)[\s\S]*\.GetTypes\(\)/.test(code)
     && !code.includes('GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>')).map(([file]) => file);
-  assert.deepEqual({ harmonyWalks, unslotted }, { harmonyWalks: [], unslotted: [] });
+  const unshared = sources.filter(([file, code]) => file.endsWith('.cs') && code.split('\n').some((text) => text.includes('.GetTypes()') && !text.includes('Mono.Cecil'))
+    && !code.includes('"UnityInspector.AssemblyTypes"')).map(([file]) => file);
+  assert.deepEqual({ harmonyWalks, unslotted, unshared }, { harmonyWalks: [], unslotted: [], unshared: [] });
 });

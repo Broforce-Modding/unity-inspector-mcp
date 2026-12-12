@@ -1,10 +1,11 @@
 # lib
 
 - Keep state a later compile must find in an `AppDomain` slot, never a static.
+- Store only whole `Type[]`s in the `UnityInspector.AssemblyTypes` slot: `GetTypes()`'s, a partial load's `ReflectionTypeLoadException.Types` with nulls, else empty; never an `AssemblyBuilder`'s, listed fresh.
 
 ## The command queue
 
-- The mod answers one command at a time per connection: `sendCommand` writes only once the previous command was answered or its socket dropped, and starts its timeout at its own write.
+- `sendCommand` writes only once the previous command was answered or its socket dropped, and starts its timeout at its own write.
 
 ## The animation-capture sweep driver
 
@@ -14,8 +15,8 @@
 
 ## Imports and includes
 
-- Where two modules import each other, read the other's exports only inside a function, never at top level.
-- **A C# include is one `lib/includes/<Name>.cs`**, a class body like the other included sources, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source declares no enum and no generic type, and nests no other include.
+- Where two modules import each other, read the other's exports only inside a function.
+- **A C# include is one `lib/includes/<Name>.cs`**, a class body, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source declares no enum and no generic type, and nests no other include.
 - **Declared once**: send each include the server itself puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each `execute_code` step whose code is only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement.
 
 ## Game-side patches
@@ -44,7 +45,7 @@
 - **The run start**: `Set` never pins or resets what the run's steps set before it. A new reset of what a script sets on purpose before `Set` goes in `Hold()` under `pin`, or compares with the run-start value; one of what play changes stays in the prefix, unconditional.
 - **Spawn keys**: a spawn's seeded draws never move the game's stream. `Set` keys by position too; the sweep's class-alone keys hold only while its spawn seeding is gated on after the level start. While the sweep's gate is on, each `Set` handler seeding or isolating `Random` draws on a method the sweep's resident also patches does what the unpatched game does.
 - **`SeedSpawns`**, the sweep's spawn seeding, keeps its own resident (`SweepSlot`, `SweepId`), patching through `PatchOnce`; a copy of another hash unpatches only at its gate-on, and its gate-off never touches `Set`'s gate or the audio gates. `installProgressCode()` (`animation-capture.js`) repeats `SweepSlot` and `SweepId` as literals: change each with its literal.
-- **The bro's arrival**: `Set` seeds the truck's release draw (`HeroTransport.ReleaseBros`) per player on its own stream, never moving the game's stream; seed another level's transport the same way.
+- **The bro's arrival**: `Set` seeds the truck's release draw (`HeroTransport.ReleaseBros`) per player on its own stream; seed another level's transport the same way.
 - **Stored times**: move those the stored-time visitor's comments define to the level or held real clock. List the game's `Time.time` ones in `IntervalReaders` as `Type:field:reads`, `reads` each build's total `Time.time` reads in game methods touching it, joined by `|`, a static one adding `:` and its static constructor's constant. Advance the level clock only from a read outside a fixed step.
 - **`InstantiateOverloads`** lists the `Object.Instantiate` overloads every `Instantiate` patch takes; never patch a closed generic `Instantiate<T>`.
 - **Particles**: seed a particle system only on its scene instance, only through `Reseed`, on a seeded load from keys. Undo every `HoldParticles` with `ReleaseParticles` on each path putting the clock back.
@@ -68,7 +69,7 @@
 `SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box at one pixel per world unit: never resample a screen-sized readback.
 
 - Without a backdrop it renders the game's own screen cameras and puts back each camera's target and projection in the same main-thread action.
-- **The opaque order**: each render, backdrop or not, ranks the opaque-queue renderers through `OpaqueOrder` (`.claude/rules/scripts.md`) and puts their orders back before the readback.
+- **The opaque order**: each render ranks the opaque-queue renderers through `OpaqueOrder` (`.claude/rules/scripts.md`) and puts their orders back before the readback.
 
 ## Shared helpers
 

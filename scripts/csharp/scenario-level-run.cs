@@ -443,13 +443,21 @@ public static class ScenarioLevelRun
     {
         var found = new List<MethodInfo> { method };
         Type[] parameters = method.GetParameters().Select(p => p.ParameterType).ToArray();
+        var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
+        if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
+        Assembly assembly = type.Assembly;
         Type[] types;
-        try { types = type.Assembly.GetTypes(); }
-        catch (ReflectionTypeLoadException e) { types = e.Types.Where(x => x != null).ToArray(); }
+        if (!listed.TryGetValue(assembly, out types))
+        {
+            try { types = assembly.GetTypes(); }
+            catch (ReflectionTypeLoadException e) { types = e.Types; }
+            catch (Exception) { types = new Type[0]; }
+            listed[assembly] = types;
+        }
         // An override that skips base never reaches the base method's patch
         foreach (var sub in types)
         {
-            if (sub == type || sub.ContainsGenericParameters || !type.IsAssignableFrom(sub)) continue;
+            if (sub == null || sub == type || sub.ContainsGenericParameters || !type.IsAssignableFrom(sub)) continue;
             MethodInfo o = sub.GetMethod(method.Name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic
                 | BindingFlags.DeclaredOnly, null, parameters, null);
             if (o != null && !o.IsAbstract) found.Add(o);

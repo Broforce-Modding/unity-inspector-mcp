@@ -6,6 +6,7 @@
     public const string SweepId = "unity-inspector-mcp.level-seed.sweep";
     public const string SweepSlot = "UnityInspector.LevelSeed.SweepResident";
     public const string SweepGateSlot = "UnityInspector.LevelSeed.SweepGate";
+    public const string AssemblyTypesSlot = "UnityInspector.AssemblyTypes";
     public const string SourceHash = "@source-hash@";
     private static readonly System.Reflection.FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
     // Game statics no level load resets, as Type:field:launch value
@@ -1795,13 +1796,21 @@
         return instructions;
     }
 
-    private static List<Type> TypesOf(System.Reflection.Assembly assembly)
+    public static List<Type> TypesOf(System.Reflection.Assembly assembly)
     {
         List<Type> loaded = new List<Type>();
+        // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
+        Dictionary<System.Reflection.Assembly, Type[]> listed = AppDomain.CurrentDomain.GetData(AssemblyTypesSlot) as Dictionary<System.Reflection.Assembly, Type[]>;
+        if (listed == null) AppDomain.CurrentDomain.SetData(AssemblyTypesSlot, listed = new Dictionary<System.Reflection.Assembly, Type[]>());
+        bool scripted = assembly is System.Reflection.Emit.AssemblyBuilder;
         Type[] types;
-        try { types = assembly.GetTypes(); }
-        catch (System.Reflection.ReflectionTypeLoadException ex) { types = ex.Types; }
-        catch (Exception) { return loaded; }
+        if (scripted || !listed.TryGetValue(assembly, out types))
+        {
+            try { types = assembly.GetTypes(); }
+            catch (System.Reflection.ReflectionTypeLoadException ex) { types = ex.Types; }
+            catch (Exception) { types = new Type[0]; }
+            if (!scripted) listed[assembly] = types;
+        }
         foreach (Type type in types)
         {
             if (type != null && !type.ContainsGenericParameters) loaded.Add(type);

@@ -46,4 +46,4 @@ These hold for `execute_code` input and scripts alike.
 
 ## Library scripts
 
-- A library script caching assembly types in the `AppDomain` slot `UnityInspector.AssemblyTypes` stores, for an assembly whose `GetTypes()` throws, the `ReflectionTypeLoadException`'s `Types` with their nulls, or else an empty array, and skips an entry holding a null.
+- A library script caching assembly types in the `AppDomain` slot `UnityInspector.AssemblyTypes` stores, for an assembly whose `GetTypes()` throws, the `ReflectionTypeLoadException`'s `Types` with their nulls, or else an empty array. A lookup by type name skips an entry holding a null; a walk for a type's subclasses reads its non-null types.

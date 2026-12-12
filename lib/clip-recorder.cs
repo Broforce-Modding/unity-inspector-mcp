@@ -468,8 +468,7 @@ public class ClipRecorder : MonoBehaviour
             savedRandom = RandomSlot.GetValue(null);
             if (!brostbusterResolved)
             {
-                // TypeByName scans every loaded type when the mod is absent, so it runs on the resident only, once
-                Type brostbuster = AccessTools.TypeByName("Brostbuster.Brostbuster");
+                Type brostbuster = LevelSeed.LoadedType("Brostbuster.Brostbuster");
                 BrostbusterRandom = brostbuster == null ? null : AccessTools.Field(brostbuster, "rnd");
                 brostbusterResolved = true;
             }
@@ -514,9 +513,9 @@ public class ClipRecorder : MonoBehaviour
                     try
                     {
                         HarmonyMethod hit = new HarmonyMethod(AccessTools.Method(typeof(ClipRecorder), "HitByPlan"));
-                        foreach (Type type in typeof(Block).Assembly.GetTypes())
+                        foreach (Type type in LevelSeed.TypesOf(typeof(Block).Assembly))
                         {
-                            if (!typeof(Block).IsAssignableFrom(type) && !typeof(Doodad).IsAssignableFrom(type) || type.ContainsGenericParameters) continue;
+                            if (!typeof(Block).IsAssignableFrom(type) && !typeof(Doodad).IsAssignableFrom(type)) continue;
                             foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                             {
                                 if (Array.IndexOf(HitMethods, method.Name) < 0) continue;
@@ -622,16 +621,7 @@ public class ClipRecorder : MonoBehaviour
                                     foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
                                     {
                                         if (assembly is AssemblyBuilder) continue;
-                                        Type[] types;
-                                        try
-                                        {
-                                            types = assembly.GetTypes();
-                                        }
-                                        catch (ReflectionTypeLoadException partial)
-                                        {
-                                            types = partial.Types;
-                                        }
-                                        subclasses.AddRange(types.Where(t => t != null && t != type && !t.ContainsGenericParameters && type.IsAssignableFrom(t)));
+                                        subclasses.AddRange(LevelSeed.TypesOf(assembly).Where(t => t != type && type.IsAssignableFrom(t)));
                                     }
                                 }
                                 foreach (Type child in subclasses.Where(t => t.BaseType == parent))
