@@ -2,6 +2,11 @@
   "check": "inspector-set-a",
   "description": "Group A of the in-game set",
   "builds": {
+    "unity-inspector-mod": {
+      "repo": "BroforceMods",
+      "target": "unity-inspector-mod",
+      "optional": true
+    },
     "control-enemies-mod": {
       "mask": true,
       "into": "Mods/Control Enemies Mod"
@@ -212,6 +217,46 @@
           }
         }
       ]
+    },
+    {
+      "id": "sweep-capture-patches",
+      "script": "sweep-capture-patches",
+      "expect": [
+        {
+          "on": "*",
+          "path": "report.secondReplacements",
+          "op": "equals",
+          "value": 0
+        },
+        {
+          "on": "*",
+          "path": "report.switchReplacements",
+          "op": "equals",
+          "value": 0
+        },
+        {
+          "on": "*",
+          "path": "report.returnReplacements",
+          "op": "equals",
+          "value": 0
+        },
+        {
+          "on": "*",
+          "path": "report.resumedStopped",
+          "op": "equals",
+          "value": 1
+        },
+        {
+          "on": "*",
+          "path": "report.resumedLanded",
+          "op": "equals",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "id": "capture-start-fade",
+      "script": "capture-start-fade"
     }
   ]
 }

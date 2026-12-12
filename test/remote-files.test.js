@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { spawnSync } from 'child_process';
 
 import { UnityInspectorClient } from '../lib/unity-client.js';
-import { TRANSFER_MAX_BYTES, logMirrorPaths, pullFiles, pullScreenshot, withLogMirrors } from '../lib/remote-files.js';
+import { TRANSFER_MAX_BYTES, logMirrorPaths, pullFiles, pullScreenshot, readerCode, withLogMirrors } from '../lib/remote-files.js';
 import { fakeRemoteFs, remoteFsHandler } from './support/remote-fs.js';
 import { startStubServer } from './support/stub-server.js';
 
@@ -107,4 +108,53 @@ test('log syncs and screenshot pulls compile nothing in the game once its file r
   const player = remote.bytesOf(remote.playerLog);
   assert.ok((await fs.readFile(mirror.player)).equals(player.subarray(player.length - (await fs.stat(mirror.player)).size)), 'the player log mirror is not the log\'s tail');
   assert.equal(await fs.readFile(mirror.umm, 'utf8'), remote.bytesOf(remote.ummLog).toString());
+});
+
+const tool = (name) => spawnSync('which', [name], { encoding: 'utf-8' }).status === 0;
+
+test('the game-side reader takes a game\'s player log from -logFile alone when the game was started with one', { skip: tool('mono') && tool('mcs') ? false : 'needs mono and mcs' }, async (t) => {
+  const reader = readerCode();
+  const start = reader.indexOf('    private static string LogPath(int kind)');
+  const method = reader.slice(start, reader.indexOf('\n    }\n', start) + 7);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'reader-log-path-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await fs.writeFile(path.join(dir, 'harness.cs'), `namespace UnityEngine
+{
+    public enum RuntimePlatform { WindowsPlayer, OSXPlayer }
+    public static class Application
+    {
+        public static string persistentDataPath = System.Environment.GetEnvironmentVariable("PERSISTENT");
+        public static string dataPath = System.Environment.GetEnvironmentVariable("PERSISTENT");
+        public static RuntimePlatform platform = RuntimePlatform.WindowsPlayer;
+    }
+}
+namespace UnityModManagerNet
+{
+    public class UnityModManager { public static class Logger { public static string filepath = null; } }
+}
+public static class Harness
+{
+${method}
+    public static void Main() { System.Console.WriteLine(LogPath(0) ?? "null"); }
+}
+`);
+  const run = (command, args, env = {}) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf-8', env: { ...process.env, ...env } });
+    assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
+    return result.stdout.trim();
+  };
+  run('mcs', [`-out:${path.join(dir, 'harness.exe')}`, path.join(dir, 'harness.cs')]);
+  const persistent = path.join(dir, 'persistent');
+  await fs.mkdir(persistent);
+  const given = path.join(dir, 'guest', 'Player.log');
+  const stale = path.join(persistent, 'Player.log');
+  await fs.writeFile(stale, 'an earlier game\n');
+  const logPath = (...args) => run('mono', [path.join(dir, 'harness.exe'), ...args], { PERSISTENT: persistent });
+
+  assert.equal(logPath('-logFile', given), 'null', 'a -logFile the game has not written yet leaves no player log, not another file');
+  await fs.mkdir(path.dirname(given));
+  await fs.writeFile(given, 'this game\n');
+  await fs.utimes(given, new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+  assert.equal(logPath('-screen-width', '640', '-logFile', given), given, 'the -logFile path, though another candidate is newer');
+  assert.equal(logPath(), stale, 'without -logFile the newest candidate');
 });

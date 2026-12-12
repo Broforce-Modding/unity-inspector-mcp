@@ -36,6 +36,11 @@ paths:
 - Keep the run's teardown and the sweep's teardown in `shutdownServer()` one `execute_code` each, sent with `runToEnd: true`; send lockstep's `end` apart, over the client that began lockstep.
 - The mod answers a request it could not parse with a null `id`.
 
+## Script loads
+
+- A load of the capture script or spawn hook that the mod's run limit stops is loaded again (`loadResumingInstall()`); retry no other `Main()` failure.
+- **A leftover capture script**: unload a loaded script only after a refused load, only when its `types` hold the capture script's top-level type, and only once one `execute_code` finds this sweep's own claim still in the slot and renews it. Keep a `path: "capture_animations"` step refused in `cleanup` and in a run without `hold`.
+
 ## Cancellation
 
 - An abort drops the call's queued commands and releases it from the command the mod is running, which drops the socket unless the connection holds state the mod ends when its connection closes; then the command stays on the wire and its reply is discarded. A new such state joins `#holdsLiveState()`.

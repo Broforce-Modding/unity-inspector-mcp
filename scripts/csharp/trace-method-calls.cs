@@ -111,11 +111,21 @@ public static class TraceMethodCalls
         var compiled = false;
         if (matches.Count == 0)
         {
+            // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
+            var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
+            if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
+                var scriptAssembly = assembly is System.Reflection.Emit.AssemblyBuilder;
                 Type[] types;
-                try { types = assembly.GetTypes(); }
-                catch { continue; }
+                if (scriptAssembly || !listed.TryGetValue(assembly, out types))
+                {
+                    try { types = assembly.GetTypes(); }
+                    catch (System.Reflection.ReflectionTypeLoadException partial) { types = partial.Types; }
+                    catch { types = new Type[0]; }
+                    if (!scriptAssembly) listed[assembly] = types;
+                }
+                if (types.Any(listedType => listedType == null)) continue;
                 var named = types.Where(t => t.Name == typeName || t.FullName == typeName).ToList();
                 if (assembly is System.Reflection.Emit.AssemblyBuilder) compiled |= named.Count > 0;
                 else matches.AddRange(named);

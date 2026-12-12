@@ -2,6 +2,11 @@
   "check": "inspector-set-c",
   "description": "Group C of the in-game set",
   "builds": {
+    "unity-inspector-mod": {
+      "repo": "BroforceMods",
+      "target": "unity-inspector-mod",
+      "optional": true
+    },
     "control-enemies-mod": {
       "mask": true,
       "into": "Mods/Control Enemies Mod"

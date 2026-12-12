@@ -29,6 +29,7 @@ export function fakeRemoteFs({
   temporaryCachePath = '/game/home/.cache/unity3d/Free Lives/Broforce',
   modPath = '/game/home/Broforce/Mods/Unity Inspector Mod',
   processId = 7310,
+  commandLine = [],
   machine = { files: new Map(), clock: Date.parse('2026-05-01T00:00:00Z') },
 } = {}) {
   const { files } = machine;
@@ -56,6 +57,7 @@ export function fakeRemoteFs({
     temporaryCachePath,
     modPath,
     processId,
+    commandLine,
     playerLog: path.posix.join(persistentDataPath, 'Player.log'),
     now: () => machine.clock,
     write(file, bytes, mtimeMs = (machine.clock += 1000)) {
@@ -112,6 +114,11 @@ const slice = (bytes, offset, length) => bytes.subarray(Math.min(offset, bytes.l
 
 function logPath(remote, kind) {
   if (kind === 1) return remote.files.has(remote.ummLog) ? remote.ummLog : null;
+  const given = remote.commandLine.findIndex((arg) => arg.toLowerCase() === '-logfile');
+  if (given >= 0) {
+    const file = remote.commandLine[given + 1];
+    return file !== undefined && !file.startsWith('-') && remote.files.has(file) ? file : null;
+  }
   let chosen = null;
   for (const candidate of [
     path.posix.join(remote.persistentDataPath, 'Player.log'),

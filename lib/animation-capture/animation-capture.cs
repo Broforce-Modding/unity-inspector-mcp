@@ -23,14 +23,28 @@ public class AnimationCapture : MonoBehaviour
     private const string StartupFailure = "animation-capture startup failed: ";
     private const int MaxChangeFrameDepth = 16;
     private const int RecallFrames = 10;
+    private const string SourceHash = "CAPTURE_SOURCE_HASH";
+    private const string HarmonyId = "unity-inspector-mcp.animation-capture";
+    private const string ResidentSlot = "UnityInspector.AnimationCapture.Resident";
     private static readonly FieldInfo RandomSlot = AccessTools.Field(typeof(NonDeterministicRandom), "random");
     // Brostbuster draws its proton sparks from a System.Random of its own, seeded from the clock at launch
-    private static readonly FieldInfo BrostbusterRandom = AccessTools.Field(AccessTools.TypeByName("Brostbuster.Brostbuster"), "rnd");
+    private static FieldInfo brostbusterRandom;
 
     // ScriptContext.Logger only carries the [Script:name] prefix while Main()/Unload() is running
     private static Action<string> cachedLogger;
     private static AnimationCapture instance;
-    private static string outDir;
+    private static Type owner;
+    private static bool installed;
+    private static readonly Harmony harmony = new Harmony(HarmonyId);
+    private static readonly HashSet<string> patches = new HashSet<string>();
+    private static readonly HashSet<string> patching = new HashSet<string>();
+    private static string installStage;
+    private static int installProgress;
+    private static readonly List<MethodBase> newTargets = new List<MethodBase>();
+
+    private string outDir;
+    private bool suppress;
+    private readonly HashSet<IntPtr> liveTargets = new HashSet<IntPtr>();
 
     private TestVanDammeAnim character;
     private string sweptName;
@@ -134,6 +148,9 @@ public class AnimationCapture : MonoBehaviour
     private Map sweepMap;
     private string sceneError;
 
+    private bool begun;
+    private float fadeWaited;
+    private float fadeBound;
     private bool sweepStarted;
     private int recallFramesWaited;
     private int stateIndex = -1;
@@ -238,9 +255,20 @@ public class AnimationCapture : MonoBehaviour
 
     public static void Main()
     {
-        cachedLogger = ScriptContext.Logger;
+        StartFor(typeof(AnimationCapture));
+    }
 
-        outDir = ScriptContext.GetArg("outDir", "");
+    public static void StartFor(Type script)
+    {
+        Type resident = SameHashResident();
+        if (resident != null)
+        {
+            Forward(resident, "StartFor", script);
+            return;
+        }
+        Action<string> say = ScriptContext.Logger;
+
+        string outDir = ScriptContext.GetArg("outDir", "");
         string statesFile = ScriptContext.GetArg("statesFile", "");
         int player = ParseInt(ScriptContext.GetArg("player", "0"), 0);
         float boxSize = ParseFloat(ScriptContext.GetArg("box", "24"), 24f);
@@ -254,6 +282,7 @@ public class AnimationCapture : MonoBehaviour
         {
             string running = LiveClaim.Holder(claim);
             if (running != null) throw new Exception("another animation-capture sweep or clip recording, into " + running + ", holds this game: wait for it to finish");
+            cachedLogger = say;
             if (string.IsNullOrEmpty(outDir)) throw new Exception("outDir is required");
 
             try
@@ -264,6 +293,7 @@ public class AnimationCapture : MonoBehaviour
             }
             catch (Exception ex)
             {
+                if (LevelSeed.Aborting(ex)) throw;
                 throw new Exception("could not prepare " + outDir + ": " + ex.Message);
             }
 
@@ -288,7 +318,10 @@ public class AnimationCapture : MonoBehaviour
             ScriptContext.GameObjects.Add(go);
 
             instance = go.AddComponent<AnimationCapture>();
+            owner = script;
             created = instance;
+            instance.outDir = outDir;
+            instance.suppress = suppress;
             instance.character = hero;
             instance.sweptName = hero.gameObject.name;
             instance.sweptIds.Add(hero.GetInstanceID());
@@ -313,19 +346,34 @@ public class AnimationCapture : MonoBehaviour
             instance.contributionCrop = new SceneCrop(backdropCamera, color, Log);
             LiveClaim.Take(go, outDir);
 
+            object[] slot = AppDomain.CurrentDomain.GetData(ResidentSlot) as object[];
+            if (slot == null || slot[1] as Type != typeof(AnimationCapture))
+            {
+                foreach (MethodBase patched in harmony.GetPatchedMethods().ToList())
+                {
+                    try
+                    {
+                        harmony.Unpatch(patched, HarmonyPatchType.All, HarmonyId);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (LevelSeed.Aborting(ex)) throw;
+                        Log("Could not take the replaced sweep's patches off " + patched.DeclaringType + "." + patched.Name + ": " + ex.Message);
+                    }
+                }
+                LevelSeed.ForgetCallers(HarmonyId);
+                patches.Clear();
+                patching.Clear();
+                newTargets.Clear();
+                installed = false;
+                AppDomain.CurrentDomain.SetData(ResidentSlot, new object[] { SourceHash, typeof(AnimationCapture) });
+            }
+            installStage = "patches";
             SuppressBubbles();
             // The flash tints by Time.time, which the held clock stops, so one random phase of it would scale every texel of the strips
             Patch(AccessTools.DeclaredMethod(typeof(InvulnerabilityFlash), "LateUpdate"),
                 AccessTools.Method(typeof(AnimationCapture), "SkipDuringSweep"), "InvulnerabilityFlash.LateUpdate");
             TrackEffectRequests();
-            try
-            {
-                FreshPool.Patch(ScriptContext.Harmony, SweepLive);
-            }
-            catch (Exception ex)
-            {
-                Log("Could not set the effect pools' earlier banks aside for the sweep: " + ex.Message);
-            }
             HarmonyMethod seedParticles = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "SeedMadeParticles"));
             foreach (Type[] overload in LevelSeed.InstantiateOverloads)
             {
@@ -333,24 +381,79 @@ public class AnimationCapture : MonoBehaviour
             }
             TrackCellWrites();
             GuardFrozenClock(hero);
-            if (suppress) SuppressSideEffects(hero);
+            PatchSideEffects(hero);
+            if (!suppress) Log("Side-effect suppression is off: the swept animations will fire for real");
+            if (!installed)
+            {
+                installStage = "pools and clock";
+                brostbusterRandom = AccessTools.Field(LevelSeed.LoadedType("Brostbuster.Brostbuster"), "rnd");
+                FreshPool.Patch(harmony, SweepLive, (method, prefix) => Patch(method, prefix, null, "EffectPool." + method.Name));
+                PhaseClock.Patch((method, transpiler) => Patch(method, null, null, transpiler, method.DeclaringType.Name + "." + method.Name), Log);
+                installed = true;
+            }
+            installStage = "callers";
+            List<string> unrebuilt = LevelSeed.PatchCallers(harmony, newTargets, () =>
+            {
+                installProgress++;
+                return false;
+            });
+            foreach (string failure in unrebuilt) Log("Could not patch a caller that inlines a patched method, so its calls go unseen: " + failure);
+            newTargets.Clear();
+            installStage = "begin";
+            Fader fader = CoveringFader();
+            if (fader == null) instance.Begin();
             else
             {
-                RecordSideEffects();
-                Log("Side-effect suppression is off: the swept animations will fire for real");
+                float left = -1f;
+                if (!fader.fading && !fader.fadingBlack && !fader.fadingHorizontalSwipe && !(bool)AccessTools.Field(typeof(Fader), "fadeToBlack").GetValue(fader))
+                {
+                    float rest = Mathf.Max(0f, 1f - (float)AccessTools.Field(typeof(Fader), "counter").GetValue(fader));
+                    float speed = (float)AccessTools.Field(typeof(Fader), "fadeSpeed").GetValue(fader);
+                    if (!(bool)AccessTools.Field(typeof(Fader), "fadeFromBlack").GetValue(fader)) left = Mathf.Max(0f, fader.delay) + rest / 3f;
+                    else if (rest == 0f) left = 0f;
+                    else if (speed > 0f) left = rest * speed;
+                }
+                if (left < 0f) throw new Exception("the level's Fader covers the screen and is fading out to a scene change or a black screen, so nothing was swept");
+                if (Time.timeScale == 0f) throw new Exception(StoppedUnderFade);
+                // The count can pass the Fader's clock by under one 0.033 step where its delay ends, the step's leftover never reaching counter, and one where counter ends, when Fader.Update runs after the capture's
+                // The script runs at a frame's end or in its Update, where an added component first updates next frame, so the start frame adds none; 0.01 covers float error
+                instance.fadeBound = left + 2f * 0.033f + 0.01f;
+                Log("Waiting for the level's fade to clear before stopping the clock");
             }
-            PhaseClock.Patch(ScriptContext.Harmony, Log);
-            PhaseClock.Start(Time.frameCount);
-            instance.Begin();
 
             Log("Capturing " + stateList.Count + " states from " + hero.GetType().Name + " into " + outDir);
         }
         catch (Exception ex)
         {
             if (created != null) created.Abort();
-            Log(StartupFailure + ex.Message);
-            WriteError(ex.Message);
+            if (LevelSeed.Aborting(ex)) throw;
+            say(StartupFailure + ex.Message);
+            WriteError(outDir, ex.Message, say);
             throw new Exception(StartupFailure + ex.Message);
+        }
+    }
+
+    public static string InstallProgress()
+    {
+        return LevelSeed.InstallReport(installStage ?? "patches", installProgress);
+    }
+
+    private static Type SameHashResident()
+    {
+        object[] slot = AppDomain.CurrentDomain.GetData(ResidentSlot) as object[];
+        Type resident = slot == null ? null : slot[1] as Type;
+        return slot != null && slot[0] as string == SourceHash && resident != typeof(AnimationCapture) ? resident : null;
+    }
+
+    private static void Forward(Type resident, string entry, Type script)
+    {
+        try
+        {
+            resident.GetMethod(entry, BindingFlags.Public | BindingFlags.Static).Invoke(null, new object[] { script });
+        }
+        catch (TargetInvocationException ex)
+        {
+            throw ex.InnerException;
         }
     }
 
@@ -468,17 +571,17 @@ public class AnimationCapture : MonoBehaviour
     {
         HarmonyMethod keepFinite = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "KeepDeltaFinite"));
         Type type = hero.GetType();
-        Patch(Declared(AccessTools.Method(type, "SetDeltaTime", Type.EmptyTypes), Type.EmptyTypes), null, keepFinite, "SetDeltaTime");
-        Patch(Declared(AccessTools.Method(type, "SetHighFiveBoostDeltaTime", Type.EmptyTypes), Type.EmptyTypes), null, keepFinite, "SetHighFiveBoostDeltaTime");
-        Patch(Declared(AccessTools.Method(type, "ChangeFrame", Type.EmptyTypes), Type.EmptyTypes),
+        Patch(Live(Declared(AccessTools.Method(type, "SetDeltaTime", Type.EmptyTypes), Type.EmptyTypes)), null, keepFinite, "SetDeltaTime");
+        Patch(Live(Declared(AccessTools.Method(type, "SetHighFiveBoostDeltaTime", Type.EmptyTypes), Type.EmptyTypes)), null, keepFinite, "SetHighFiveBoostDeltaTime");
+        Patch(Live(Declared(AccessTools.Method(type, "ChangeFrame", Type.EmptyTypes), Type.EmptyTypes)),
             new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "EnterChangeFrame")),
             new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "LeaveChangeFrame")), "ChangeFrame");
     }
 
-    private static bool EnterChangeFrame(TestVanDammeAnim __instance, out bool __state)
+    private static bool EnterChangeFrame(TestVanDammeAnim __instance, MethodBase __originalMethod, out bool __state)
     {
         __state = false;
-        if (!SweepLive() || !object.ReferenceEquals(__instance, instance.character)) return true;
+        if (!LiveOn(__instance, __originalMethod)) return true;
         // An Animate method that re-enters ChangeFrame without clearing a flag the state pins never returns, and the stack overflow kills the game
         if (instance.changeFrameDepth >= MaxChangeFrameDepth)
         {
@@ -503,18 +606,19 @@ public class AnimationCapture : MonoBehaviour
             + " levels deep and would have overflowed the stack, so it was cut short and the state stopped at this frame");
     }
 
-    private static void KeepDeltaFinite(TestVanDammeAnim __instance)
+    private static void KeepDeltaFinite(TestVanDammeAnim __instance, MethodBase __originalMethod)
     {
-        if (!SweepLive() || !object.ReferenceEquals(__instance, instance.character) || Finite(__instance.t)) return;
+        if (!LiveOn(__instance, __originalMethod) || Finite(__instance.t)) return;
         // A custom bro's SetDeltaTime dividing by the stopped clock makes t NaN
         __instance.t = 0f;
         instance.stateDeltaRepaired = true;
     }
 
-    private static void SuppressSideEffects(TestVanDammeAnim hero)
+    private static void PatchSideEffects(TestVanDammeAnim hero)
     {
         HarmonyMethod mine = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "SkipForCharacter"));
         HarmonyMethod harm = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "SkipHarm"));
+        HarmonyMethod[] noted = { new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "NoteDamageCall")), new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "NoteDamageResult")) };
         Type type = hero.GetType();
         Type[] twoBools = new Type[] { typeof(bool), typeof(bool) };
         Type[] fourFloats = new Type[] { typeof(float), typeof(float), typeof(float), typeof(float) };
@@ -529,8 +633,8 @@ public class AnimationCapture : MonoBehaviour
         PatchMine(type, "FireWeapon", fourFloats, mine);
         PatchMine(type, "ReleaseHeldObject", new Type[] { typeof(bool) }, mine);
 
-        for (int i = 0; i < MapHarm.Length; i++) PatchOverloads(typeof(Map), MapHarm[i], harm, null);
-        for (int i = 0; i < MapControllerHarm.Length; i++) PatchOverloads(typeof(MapController), MapControllerHarm[i], harm, null);
+        for (int i = 0; i < MapHarm.Length; i++) PatchOverloads(typeof(Map), MapHarm[i], harm, noted);
+        for (int i = 0; i < MapControllerHarm.Length; i++) PatchOverloads(typeof(MapController), MapControllerHarm[i], harm, noted);
 
         // Land dereferences the returned wave, so CreateShockWave cannot be skipped and the wave is retired instead
         Type[] threeFloats = new Type[] { typeof(float), typeof(float), typeof(float) };
@@ -539,22 +643,25 @@ public class AnimationCapture : MonoBehaviour
             "EffectsController.CreateShockWave");
     }
 
-    private static void RecordSideEffects()
-    {
-        HarmonyMethod voids = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "NoteDamageCall"));
-        HarmonyMethod results = new HarmonyMethod(AccessTools.Method(typeof(AnimationCapture), "NoteDamageResult"));
-        for (int i = 0; i < MapHarm.Length; i++) PatchOverloads(typeof(Map), MapHarm[i], null, new HarmonyMethod[] { voids, results });
-        for (int i = 0; i < MapControllerHarm.Length; i++) PatchOverloads(typeof(MapController), MapControllerHarm[i], null, new HarmonyMethod[] { voids, results });
-    }
-
     private static void PatchMine(Type type, string name, Type[] parameters, HarmonyMethod prefix)
     {
-        Patch(Declared(AccessTools.Method(type, name, parameters), parameters), prefix, null, name);
+        Patch(Live(Declared(AccessTools.Method(type, name, parameters), parameters)), prefix, null, name);
+    }
+
+    private static MethodInfo Live(MethodInfo target)
+    {
+        if (target != null) instance.liveTargets.Add(target.MethodHandle.Value);
+        return target;
+    }
+
+    private static bool LiveOn(object character, MethodBase original)
+    {
+        return SweepLive() && object.ReferenceEquals(character, instance.character) && instance.liveTargets.Contains(original.MethodHandle.Value);
     }
 
     private static void RetireDuringSweep(ExplosionGroundWave __result)
     {
-        if (__result == null || !SweepLive()) return;
+        if (__result == null || !SweepLive() || !instance.suppress) return;
         __result.EffectDie();
     }
 
@@ -595,20 +702,49 @@ public class AnimationCapture : MonoBehaviour
 
     private static void Patch(MethodInfo target, HarmonyMethod prefix, HarmonyMethod postfix, string label)
     {
+        Patch(target, prefix, postfix, null, label);
+    }
+
+    // A Main() stopped inside a Patch leaves its key in patching: only the method's patch info tells whether the patch landed
+    private static void Patch(MethodInfo target, HarmonyMethod prefix, HarmonyMethod postfix, HarmonyMethod transpiler, string label)
+    {
         if (target == null)
         {
             Log("Not patching " + label + ": no such method on this build");
             return;
         }
 
+        Func<HarmonyMethod, string> named = handler => handler == null ? "" : handler.method.Name;
+        Func<IEnumerable<HarmonyLib.Patch>, HarmonyMethod, bool> carries = (landed, handler) =>
+            handler == null || landed.Any(p => p.owner == HarmonyId && p.PatchMethod.MethodHandle.Value == handler.method.MethodHandle.Value);
+        string key = target.MethodHandle.Value + "/" + named(prefix) + "/" + named(postfix) + "/" + named(transpiler);
+        if (patches.Contains(key)) return;
+        if (patching.Contains(key))
+        {
+            Patches info = Harmony.GetPatchInfo(target);
+            if (info != null && carries(info.Prefixes, prefix) && carries(info.Postfixes, postfix) && carries(info.Transpilers, transpiler))
+            {
+                newTargets.Add(target);
+                patches.Add(key);
+                patching.Remove(key);
+                installProgress++;
+                return;
+            }
+        }
+        patching.Add(key);
         try
         {
-            ScriptContext.Harmony.Patch(target, prefix, postfix);
+            harmony.Patch(target, prefix, postfix, transpiler);
+            newTargets.Add(target);
+            patches.Add(key);
+            installProgress++;
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Could not patch " + label + ": " + ex.Message);
         }
+        patching.Remove(key);
     }
 
     private static bool SkipDuringSweep()
@@ -619,26 +755,26 @@ public class AnimationCapture : MonoBehaviour
 
     private static bool SkipHarm(MethodBase __originalMethod)
     {
-        if (!SweepLive()) return true;
+        if (!SweepLive() || !instance.suppress) return true;
         instance.NoteSuppressed(__originalMethod);
         return false;
     }
 
     private static bool SkipForCharacter(object __instance, MethodBase __originalMethod)
     {
-        if (!SweepLive() || !object.ReferenceEquals(__instance, instance.character)) return true;
+        if (!LiveOn(__instance, __originalMethod) || !instance.suppress) return true;
         instance.NoteSuppressed(__originalMethod);
         return false;
     }
 
     private static void NoteDamageCall(MethodBase __originalMethod)
     {
-        if (SweepLive()) instance.NoteDamage(__originalMethod, null);
+        if (SweepLive() && !instance.suppress) instance.NoteDamage(__originalMethod, null);
     }
 
     private static void NoteDamageResult(MethodBase __originalMethod, object __result)
     {
-        if (SweepLive()) instance.NoteDamage(__originalMethod, __result);
+        if (SweepLive() && !instance.suppress) instance.NoteDamage(__originalMethod, __result);
     }
 
     private static string MethodLabel(MethodBase method)
@@ -674,12 +810,23 @@ public class AnimationCapture : MonoBehaviour
 
     private static bool SweepLive()
     {
-        return instance != null && !instance.finished;
+        return instance != null && instance.begun && !instance.finished;
     }
 
     public static void Unload()
     {
-        if (instance == null) return;
+        UnloadFor(typeof(AnimationCapture));
+    }
+
+    public static void UnloadFor(Type script)
+    {
+        Type resident = SameHashResident();
+        if (resident != null)
+        {
+            Forward(resident, "UnloadFor", script);
+            return;
+        }
+        if (instance == null || owner != script) return;
 
         bool interrupted = !instance.finished;
         instance.finished = true;
@@ -702,14 +849,24 @@ public class AnimationCapture : MonoBehaviour
 
     #region Sweep
 
+    private const string StoppedUnderFade = "the game's clock is stopped (Time.timeScale 0) while the level's Fader covers the screen, so the fade never clears: start the clock and sweep again";
+
+    private static Fader CoveringFader()
+    {
+        Fader fader = Fader.instance;
+        return fader != null && fader.gameObject.activeInHierarchy ? fader : null;
+    }
+
     private void Begin()
     {
+        begun = true;
+        PhaseClock.Start(Time.frameCount);
         // The sweep freezes the clock itself. A caller that already froze the game would otherwise
         // have us "restore" 0 and leave it frozen, so treat a stopped clock as normal speed.
         savedTimeScale = Time.timeScale > 0f ? Time.timeScale : 1f;
         savedRandomState = UnityEngine.Random.state;
         savedRandom = RandomSlot.GetValue(null);
-        if (BrostbusterRandom != null) savedBrostbusterRandom = BrostbusterRandom.GetValue(null);
+        if (brostbusterRandom != null) savedBrostbusterRandom = brostbusterRandom.GetValue(null);
         timeScaleHeld = true;
         Time.timeScale = 0f;
         sweepScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
@@ -810,6 +967,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Could not hold the reaction bubbles: " + ex.Message);
         }
     }
@@ -844,6 +1002,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Could not hide the hero overlays: " + ex.Message);
         }
     }
@@ -891,6 +1050,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Overlap probe failed: " + ex.Message);
         }
         return recalled;
@@ -966,6 +1126,33 @@ public class AnimationCapture : MonoBehaviour
     private void Update()
     {
         if (finished) return;
+        if (!begun)
+        {
+            if (character == null) FailStart("Player " + playerIndex + "'s bro was destroyed before the sweep started, so nothing was swept");
+            else if (CoveringFader() == null)
+            {
+                try
+                {
+                    Begin();
+                }
+                catch (Exception ex)
+                {
+                    FailStart(Describe("The sweep could not start", ex) + ", so nothing was swept");
+                }
+            }
+            else if (Time.timeScale == 0f) FailStart(char.ToUpper(StoppedUnderFade[0]) + StoppedUnderFade.Substring(1));
+            else
+            {
+                // Fader.Update steps by Time.deltaTime clamped to 0.033
+                fadeWaited += Mathf.Clamp(Time.deltaTime, 0f, 0.033f);
+                if (fadeWaited > fadeBound)
+                {
+                    FailStart("The level's Fader still covered the screen after " + fadeWaited.ToString("0.00", CultureInfo.InvariantCulture)
+                        + " s of its clock, past the " + fadeBound.ToString("0.00", CultureInfo.InvariantCulture) + " s its delay and fade allow, so nothing was swept");
+                }
+            }
+            return;
+        }
         CheckClock();
         CheckScene();
         RepairNonFinite();
@@ -1051,6 +1238,7 @@ public class AnimationCapture : MonoBehaviour
             awaitingCapture = false;
             return;
         }
+        if (!begun) return;
         CheckClock();
         RepairNonFinite();
         if (!awaitingCapture) return;
@@ -1063,6 +1251,11 @@ public class AnimationCapture : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (object.ReferenceEquals(instance, this) && !finished)
+        {
+            finished = true;
+            ReleaseClock();
+        }
         ReleaseCaptureTexture();
         DisposeCells();
         DestroyProvided();
@@ -1361,7 +1554,7 @@ public class AnimationCapture : MonoBehaviour
         int seed = (int)((hash ^ (uint)step) * 16777619);
         UnityEngine.Random.InitState(seed);
         RandomSlot.SetValue(null, new Randomf(seed));
-        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, new System.Random(seed));
+        if (brostbusterRandom != null) brostbusterRandom.SetValue(null, new System.Random(seed));
     }
 
     private bool RecordStep(int index)
@@ -1670,7 +1863,7 @@ public class AnimationCapture : MonoBehaviour
 
         if (fatal != null)
         {
-            WriteError(fatal);
+            WriteError(outDir, fatal, Log);
             return;
         }
 
@@ -1700,6 +1893,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             if (complete) fatal = "Writing " + CaptureFile + ": " + ex.Message;
             if (!captureWriteLogged)
             {
@@ -2912,6 +3106,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Could not describe the bro: " + ex.Message);
 
             JObject minimal = new JObject();
@@ -2963,6 +3158,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
+            if (LevelSeed.Aborting(ex)) throw;
             Log("Could not read the custom bro name: " + ex.Message);
         }
         return null;
@@ -3060,7 +3256,7 @@ public class AnimationCapture : MonoBehaviour
         Time.timeScale = savedTimeScale;
         UnityEngine.Random.state = savedRandomState;
         RandomSlot.SetValue(null, savedRandom);
-        if (BrostbusterRandom != null) BrostbusterRandom.SetValue(null, savedBrostbusterRandom);
+        if (brostbusterRandom != null) brostbusterRandom.SetValue(null, savedBrostbusterRandom);
         timeScaleHeld = false;
     }
 
@@ -3073,9 +3269,9 @@ public class AnimationCapture : MonoBehaviour
         cells.Clear();
     }
 
-    private static void WriteError(string message)
+    private static void WriteError(string outDir, string message, Action<string> log)
     {
-        Log("Capture failed: " + message);
+        log("Capture failed: " + message);
         if (string.IsNullOrEmpty(outDir)) return;
 
         try
@@ -3084,7 +3280,7 @@ public class AnimationCapture : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Log("Could not write the error sentinel: " + ex.Message);
+            log("Could not write the error sentinel: " + ex.Message);
         }
     }
 

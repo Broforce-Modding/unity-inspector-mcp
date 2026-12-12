@@ -54,3 +54,14 @@ test('a record whose seconds is a saved value is checked for its other settings 
   assert.equal(lines.length, 2);
   for (const line of lines) assert.match(line, /^play p on (head|base): step 2: "record\.box" must be a half-size from 1 to 256/);
 });
+
+test('a play step loading capture_animations passes the check file\'s validation, which stops only at the step\'s own problem', async (t) => {
+  const { code, lines } = await validate(t, [
+    { command: 'execute_script', params: { path: 'capture_animations', args: { outDir: '/tmp/out', statesFile: '/tmp/states.json', player: '0' } } },
+    { command: 'unload_script', params: { path: 'capture_animations' } },
+    { command: 'simulate_input', params: PLAN, record: { name: 'r', seconds: 0.5 } },
+  ]);
+  assert.equal(code, 2);
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /^play p on (head|base): step 3: "record\.seconds" must be/);
+});

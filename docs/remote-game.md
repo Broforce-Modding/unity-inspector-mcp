@@ -70,7 +70,7 @@ Screenshots, logs and capture output come back over the mod's own connection, so
 Local copies go under `$XDG_STATE_HOME/unity-inspector-mcp/remote/` (or `~/.local/state/unity-inspector-mcp/remote/` with `XDG_STATE_HOME` unset), one folder per session. You can set `UNITY_INSPECTOR_REMOTE_DIR` to use a different root. A session folder that hasn't been used for 7 days is deleted.
 
 - `take_screenshot` fetches the file into the session's `screenshots/` folder and keeps the newest 50. The reply's `path` is the local copy and `gamePath` is the file on the game's machine.
-- `read_log` reads a local copy of the game's Unity player log and Unity Mod Manager log under the session's `logs/<host>_<port>/`. Every read updates it with only the new part, and the first read takes at most the newest 4 MB.
+- `read_log` reads a local copy of the game's Unity player log (the file its `-logFile` argument names, when the game was started with one) and Unity Mod Manager log under the session's `logs/<host>_<port>/`. Every read updates it with only the new part, and the first read takes at most the newest 4 MB.
 - `capture_animations` has the game write its strips into a folder in its own temporary cache. The server fetches the strips and `capture.json` into `out`, then deletes that folder on the game's machine. Any files it couldn't fetch are listed in `report.md`.
 
 ## Restarts

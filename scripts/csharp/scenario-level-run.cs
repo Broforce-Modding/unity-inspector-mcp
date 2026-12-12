@@ -420,7 +420,7 @@ public static class ScenarioLevelRun
         };
         foreach (var t in targets)
         {
-            Type type = AccessTools.TypeByName(t[0]);
+            Type type = typeof(Block).Assembly.GetType(t[0]);
             MethodInfo m = type == null ? null : AccessTools.DeclaredMethod(type, t[1]);
             if (m == null) { NoteError("no " + t[0] + "." + t[1] + " to detect " + t[2]); continue; }
             foreach (var method in WithOverrides(type, m))

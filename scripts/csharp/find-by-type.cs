@@ -23,6 +23,9 @@ public static class FindByType
 
         var matches = new List<Type>();
         var candidates = new List<Type>();
+        // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
+        var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
+        if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
 
         for (int pass = 0; pass < 2 && matches.Count == 0; pass++)
         {
@@ -42,17 +45,22 @@ public static class FindByType
                 break;
             foreach (var assembly in assemblies)
             {
-                try
+                Type[] types;
+                if (pass == 1 || !listed.TryGetValue(assembly, out types))
                 {
-                    foreach (var type in assembly.GetTypes())
-                    {
-                        if (type.Name == typeName)
-                            matches.Add(type);
-                        else if (type.Name.Contains(typeName))
-                            candidates.Add(type);
-                    }
+                    try { types = assembly.GetTypes(); }
+                    catch (System.Reflection.ReflectionTypeLoadException partial) { types = partial.Types; }
+                    catch { types = new Type[0]; }
+                    if (pass == 0) listed[assembly] = types;
                 }
-                catch { }
+                if (types.Any(listedType => listedType == null)) continue;
+                foreach (var type in types)
+                {
+                    if (type.Name == typeName)
+                        matches.Add(type);
+                    else if (type.Name.Contains(typeName))
+                        candidates.Add(type);
+                }
             }
         }
 

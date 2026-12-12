@@ -1855,3 +1855,41 @@ test('a canceled run\'s cleanup input is polled to its end, not recorded as canc
   assert.equal(saved.cleanup[0].canceled, undefined);
   assert.equal(saved.cleanup[0].result.framesRead, 3);
 });
+
+test('a step loading the capture script or a spawn hook is unloaded and loaded again after each run-limit stop that finds its install further on, and any other execute_script step is sent once', async (t) => {
+  const { captureSource, spawnSeedSource, INSTALL_PROGRESS_MARK } = await import('../lib/animation-capture.js');
+  const stopped = { success: false, loaded: true, error: 'Main() was stopped: it was still running after 15s of CPU time, so it was ended at its next loop iteration or method call. The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.' };
+  const stops = { capture: 2, spawn: 1, other: 1 };
+  let progress = 0;
+  startRecording();
+  answer = (request, socket) => {
+    if (request.method === 'execute_script' && stops[request.params.name] > 0) {
+      stops[request.params.name]--;
+      return reply(socket, request.id, stopped);
+    }
+    if (request.method === 'execute_code' && request.params.code.startsWith(INSTALL_PROGRESS_MARK)) {
+      progress += 5;
+      return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ stage: 'patches', progress }) });
+    }
+    reply(socket, request.id, { success: true });
+  };
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const scriptPath = await writeScript(t, {
+    steps: [
+      { command: 'execute_script', params: { name: 'capture', source: await captureSource() }, expect: { success: true } },
+      { command: 'execute_script', params: { name: 'spawn', source: spawnSeedSource() }, expect: { success: true } },
+      { command: 'execute_script', params: { name: 'other', source: 'public static class Other { public static void Main() { } }' }, expect: { success: true } },
+    ],
+  });
+  const run = await runTestScript(scriptPath, client);
+  assert.deepEqual(run.results.map((step) => step.success), [true, true, false]);
+  const line = (request) => (request.method === 'execute_code' ? 'progress' : `${request.method} ${request.params.name}`);
+  const scriptLines = requests.filter((request) => (request.method === 'execute_code' ? request.params.code.startsWith(INSTALL_PROGRESS_MARK) : /_script$/.test(request.method)))
+    .map(line);
+  assert.deepEqual(scriptLines, [
+    'execute_script capture', 'progress', 'unload_script capture', 'execute_script capture', 'progress', 'unload_script capture', 'execute_script capture',
+    'execute_script spawn', 'progress', 'unload_script spawn', 'execute_script spawn',
+    'execute_script other',
+  ]);
+  assert.match(JSON.stringify(run.results[2].result), /Main\(\) was stopped/, 'a script that is neither loads once, its stop a failure');
+});

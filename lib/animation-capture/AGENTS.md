@@ -40,6 +40,11 @@ A file is a bare array of entries or an object with a `states` array; its other 
 
 ## The capture script
 
+- **The resident** (`ResidentSlot`, `HarmonyId`): patch only through `Patch()`, and only on the resident: a copy whose hash the slot holds runs every sweep it starts or ends on the resident and installs nothing of its own. Install both side-effect modes' handlers on a method in one `Patch()`. While no sweep is live every handler passes through; during one, a bro-class handler passes through outside that sweep's `liveTargets`, and a side-effect handler of the other mode (`suppress`) passes through.
+  - The resident's statics outlive its sweep: `StartFor` writes none before the claim passes and keeps per-sweep state on the instance, and `UnloadFor` ends only the sweep its own script's type started (`owner`).
+  - A catch on `StartFor`'s path rethrows, before it logs or files anything, when `LevelSeed.Aborting` reads a stop.
+  - Keep `InstallProgress`, which `installProgressCode()` reads, counting every unit its install finishes.
+  - `installProgressCode()` repeats `ResidentSlot` and `HarmonyId` as literals: change each with its literal.
 - **The slot**: an unload clears the sweep's `AppDomain` slot only while it still holds the sweep's own entry.
 - **Rendering**: never `ReadPixels` off the backbuffer.
 - **The restore**: restoring a cell is no write, so an untouched cell still reads `carried`.
@@ -47,4 +52,5 @@ A file is a bare array of entries or an object with a `states` array; its other 
 - **Random draws**: each state's `before` calls and each step start `UnityEngine.Random` and `NonDeterministicRandom` from a seed the state's name and step index fix; anything a step calls goes after that seed. The game's own state of both goes back, and every seeded particle system gets its own seed setting back, when the clock is released, on every path.
 - **The held clock**: reset any clock game code sets every `Update` and `LateUpdate`. Put back a recorded float or vector field or transform that goes non-finite, except one non-finite at sweep start, the bro's own sentinel.
 - **The invulnerability flash**: end every flash in `Begin()` before `SnapshotBro()`.
+- **The start**: never stop the clock while `Fader.instance` is active.
 - **Scene change**: a level load or restart mid-sweep errors that state and every later one and skips the retire, leak and level passes.

@@ -2,7 +2,7 @@
 
 The contract a builder named in `BROFORCE_BUILD_CMD` implements. `node game.js check` calls it to build the commits a check's roles name.
 
-`BROFORCE_BUILD_CMD` holds a command plus optional leading arguments, parsed with shell-style quoting, and the server appends the call to it, so the program name doesn't matter. With it unset, a check still runs on kept builds named by their folder and on folder roles, and a role named by a rev is refused before anything is built.
+`BROFORCE_BUILD_CMD` holds a command plus optional leading arguments, parsed with shell-style quoting, and the server appends the call to it, so the program name doesn't matter. With it unset, a check still runs on kept builds named by their folder, on folder roles and with optional roles left unbuilt, and a role named by a rev is refused before anything is built.
 
 ## The call
 

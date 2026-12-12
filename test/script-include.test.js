@@ -463,7 +463,7 @@ test('the held-audio resident patches the phase and real-time readers, the recor
   assert.match(clock, /HarmonyMethod transpiler = new HarmonyMethod\(AccessTools\.Method\(typeof\(PhaseClock\), "ToPhaseClock"\)\);/, 'the sweep\'s transpiler keeps the default priority, running before the resident\'s');
   assert.match(clock, /if \(type == null && part\[0\]\.IndexOf\('\.'\) >= 0\) continue;/, 'the sweep looks no mod type up');
   const sweep = readFileSync(new URL('../lib/animation-capture/animation-capture.cs', import.meta.url), 'utf-8');
-  assert.match(sweep, /PhaseClock\.Patch\(ScriptContext\.Harmony, Log\);/);
+  assert.match(sweep, /PhaseClock\.Patch\(\(method, transpiler\) => Patch\(method, null, null, transpiler, /);
 });
 
 test('a reader list\'s mod entry resolves across the loaded assemblies, is skipped with one info line when its build lacks it and fails the install on an unlisted count', () => {

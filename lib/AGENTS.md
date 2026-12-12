@@ -1,6 +1,6 @@
 # lib
 
-- Keep state a later compile must find in an `AppDomain` slot, never a static: every compile is its own assembly with its own statics.
+- Keep state a later compile must find in an `AppDomain` slot, never a static.
 
 ## The command queue
 
@@ -16,7 +16,7 @@
 
 - Where two modules import each other, read the other's exports only inside a function, never at top level.
 - **A C# include is one `lib/includes/<Name>.cs`**, a class body like the other included sources, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source declares no enum and no generic type, and nests no other include.
-- **Declared once**: send each include the server itself puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each `execute_code` step whose code is only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement, so a miss has run nothing before the declaring send.
+- **Declared once**: send each include the server itself puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each `execute_code` step whose code is only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement.
 
 ## Game-side patches
 
@@ -32,7 +32,7 @@
 
 - **`Set(seed)`**: never make any of the `Map.Awake` prefix's resets in `Set`. The prefix's `_TintColor` reset reads the cutout shader's built value once per resident; never clear BroMakerLib's `ResourcesController._materials` or replace a material in it.
 - **The prefix**: resolve every member the prefix reads or writes in `Set`'s install, with its code-shape checks: a later `Set` repeats neither.
-- `installLevelSeed()` (`script-include.js`) reads `InstallStep`'s `{done, stage, progress}`, `progress` growing with each unit done: change both together.
+- `installLevelSeed()` (`script-include.js`) reads `InstallStep`'s `{done, stage, progress}`, and `installProgressCode()` `SweepProgress`'s `progress`, each growing with each unit done: change each pair together.
 - **The install** (`InstallStages`, `InstallStep(budgetMs)`): an `InstallStep` cut short in any way loses only the unit in hand:
   - Keep install progress in the resident's own statics, never in `ResidentSlot`.
   - Route every install patch through `PatchOnce`, mark an assembly scanned only after its units are patched, and take no unit over 500 ms at normal load.
@@ -43,12 +43,12 @@
 - **Held state**: `Set` never overwrites a filled restore slot. `RestoreSlot` is `LEVEL_SEED_RESTORE_SLOT`: change both together.
 - **The run start**: `Set` never pins or resets what the run's steps set before it. A new reset of what a script sets on purpose before `Set` goes in `Hold()` under `pin`, or compares with the run-start value; one of what play changes stays in the prefix, unconditional.
 - **Spawn keys**: a spawn's seeded draws never move the game's stream. `Set` keys by position too; the sweep's class-alone keys hold only while its spawn seeding is gated on after the level start. While the sweep's gate is on, each `Set` handler seeding or isolating `Random` draws on a method the sweep's resident also patches does what the unpatched game does.
-- **`SeedSpawns`**, the sweep's spawn seeding, keeps its own resident (`SweepSlot`, `SweepId`), patching through `PatchOnce`; a copy of another hash unpatches only at its gate-on, and its gate-off never touches `Set`'s gate or the audio gates.
+- **`SeedSpawns`**, the sweep's spawn seeding, keeps its own resident (`SweepSlot`, `SweepId`), patching through `PatchOnce`; a copy of another hash unpatches only at its gate-on, and its gate-off never touches `Set`'s gate or the audio gates. `installProgressCode()` (`animation-capture.js`) repeats `SweepSlot` and `SweepId` as literals: change each with its literal.
 - **The bro's arrival**: `Set` seeds the truck's release draw (`HeroTransport.ReleaseBros`) per player on its own stream, never moving the game's stream; seed another level's transport the same way.
 - **Stored times**: move those the stored-time visitor's comments define to the level or held real clock. List the game's `Time.time` ones in `IntervalReaders` as `Type:field:reads`, `reads` each build's total `Time.time` reads in game methods touching it, joined by `|`, a static one adding `:` and its static constructor's constant. Advance the level clock only from a read outside a fixed step.
 - **`InstantiateOverloads`** lists the `Object.Instantiate` overloads every `Instantiate` patch takes; never patch a closed generic `Instantiate<T>`.
 - **Particles**: seed a particle system only on its scene instance, only through `Reseed`, on a seeded load from keys. Undo every `HoldParticles` with `ReleaseParticles` on each path putting the clock back.
-- **The resident** (`ResidentSlot`, `HookId`, gate `active`): only `Set` and `InstallStep` install, and only they unpatch `HookId` from a copy of another hash; they and `LevelTime` forward to the resident, every other member but `SeedSpawns` running on the calling copy. Every transpiler `Set` installs takes `Priority.Last`. With the gate off, only the moved stored-time methods, until the first `Map.Awake` after the run, and the held clocks differ from the unpatched game. Keep per-run state on the resident; `Deactivate` clears all of it but the held window. Send `LevelSeed`'s source only through `classSource()`, `declareOnce()` or `includeClasses()`, which stamp `SourceHash`; `ResidentSlot` is `LEVEL_SEED_RESIDENT_SLOT` (`script-include.js`): change both together.
+- **The resident** (`ResidentSlot`, `HookId`, gate `active`): only `Set` and `InstallStep` install, and only they unpatch `HookId` from a copy of another hash; they and `LevelTime` forward to the resident, every other member but `SeedSpawns` running on the calling copy. Every transpiler `Set` installs takes `Priority.Last`. With the gate off, only the moved stored-time methods, until the first `Map.Awake` after the run, and the held clocks differ from the unpatched game. Keep per-run state on the resident; `Deactivate` clears all of it but the held window. Send `LevelSeed`'s source only through `classSource()`, `declareOnce()` or `includeClasses()`; `ResidentSlot` is `LEVEL_SEED_RESIDENT_SLOT` (`script-include.js`): change both together.
 - **Held audio**: `AudioDraws` lists the methods whose `Random` draws only choose audio, counted as in `ClockReaders`, `Method(P1,P2)` naming an overload by parameter types; add a newly found one. `PatchAudio` patches them, the clock readers, the `InstantiateOverloads` and every walked game and mod caller of an `AudioSource` member `HeldAudioCalls` names, one `AudioId` patch per method; never give the recorder or the seed one of its own. Unlike other residents, `AudioInstallSlot` names the installing copy before its first patch and `AudioSlot` takes the hash only once the install is done, until when every other copy unpatches `AudioId`; all keep `AudioSlot`'s shared state.
   - Give the draws' save prefix `Priority.Last`, their restore finalizer `Priority.First`, and every transpiler `PatchAudio` installs `Priority.Last`, `PhaseClock.Patch`'s the default.
   - **The held clocks** reach the held window and the recorder only through `AudioSlot`'s state, the window through `Set`'s delegates there.
@@ -75,4 +75,4 @@
 - Split every setting holding a command plus arguments, and `launchArgs`, with `tokenizeCommand()`.
 - Spawn a configured program that can run on Windows through `spawnArgs()`.
 - Test whether a file is the process's main entry with `isMainModule()` (`main-module.js`).
-- Read logs through `linesBackward()`, `sameLogRun()` (the relaunch check), `readDelta()` and `markLogEnd()`.
+- Read logs through `linesBackward()`, `sameLogRun()`, `readDelta()` and `markLogEnd()`.

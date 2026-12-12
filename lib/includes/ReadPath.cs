@@ -58,6 +58,7 @@
     private static Func<object, object>[] issueGets;
     private static readonly Dictionary<Type, object> presetDefaults = new Dictionary<Type, object>();
     public const string TypeIndexSlot = "UnityInspector.ReadPath.TypeIndex";
+    public const string AssemblyTypesSlot = "UnityInspector.AssemblyTypes";
     private static readonly Dictionary<System.Reflection.Assembly, string> assemblyNames = new Dictionary<System.Reflection.Assembly, string>();
     private static readonly string[] PresetKinds = { "hero", "special", "melee", "passive", "customObject" };
     private const string HeldAudioSlot = "UnityInspector.HeldAudio.Resident";
@@ -515,10 +516,12 @@
                         if (universe == null)
                         {
                             universe = new HashSet<Type>();
+                            TypesByName();
+                            Dictionary<System.Reflection.Assembly, Type[]> listed = AssemblyTypes();
                             foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
                             {
-                                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-                                foreach (Type each in TypesOf(assembly)) universe.Add(each);
+                                Type[] types;
+                                if (listed.TryGetValue(assembly, out types)) universe.UnionWith(types.Where(listedType => listedType != null));
                             }
                             foreach (Type each in ScriptTypes()) universe.Add(each);
                         }
@@ -879,7 +882,7 @@
             scripts = null;
         }
         if (scripts == null) scripts = AppDomain.CurrentDomain.GetAssemblies().Where(assembly => assembly is System.Reflection.Emit.AssemblyBuilder);
-        foreach (System.Reflection.Assembly assembly in scripts) dynamicTypes.AddRange(TypesOf(assembly));
+        foreach (System.Reflection.Assembly assembly in scripts) dynamicTypes.AddRange(TypesOf(assembly).Where(type => type != null));
         return dynamicTypes;
     }
 
@@ -893,12 +896,16 @@
         }
         Dictionary<string, List<Type>> typesByName = (Dictionary<string, List<Type>>)slot[1];
         HashSet<System.Reflection.Assembly> indexed = (HashSet<System.Reflection.Assembly>)slot[2];
+        Dictionary<System.Reflection.Assembly, Type[]> listed = AssemblyTypes();
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             if (assembly is System.Reflection.Emit.AssemblyBuilder || indexed.Contains(assembly)) continue;
+            Type[] types;
+            if (!listed.TryGetValue(assembly, out types)) listed[assembly] = types = TypesOf(assembly);
             // The run-limit stop can end the walk at any type
-            foreach (Type type in TypesOf(assembly))
+            foreach (Type type in types)
             {
+                if (type == null) continue;
                 List<Type> sameName;
                 if (!typesByName.TryGetValue(type.Name, out sameName))
                 {
@@ -910,6 +917,13 @@
             indexed.Add(assembly);
         }
         return typesByName;
+    }
+
+    private static Dictionary<System.Reflection.Assembly, Type[]> AssemblyTypes()
+    {
+        Dictionary<System.Reflection.Assembly, Type[]> listed = AppDomain.CurrentDomain.GetData(AssemblyTypesSlot) as Dictionary<System.Reflection.Assembly, Type[]>;
+        if (listed == null) AppDomain.CurrentDomain.SetData(AssemblyTypesSlot, listed = new Dictionary<System.Reflection.Assembly, Type[]>());
+        return listed;
     }
 
     private static List<Type> TypesNamed(string name, List<Type> dynamicTypes)
@@ -1029,22 +1043,20 @@
         throw new ReadPathException("Caller \"" + text + "\": " + typeName + " declares no method, coroutine or lambda the recorder names " + body.Substring(dot + 1) + "; " + closest);
     }
 
-    private static IEnumerable<Type> TypesOf(System.Reflection.Assembly assembly)
+    private static Type[] TypesOf(System.Reflection.Assembly assembly)
     {
-        Type[] types;
         try
         {
-            types = assembly.GetTypes();
+            return assembly.GetTypes();
         }
         catch (System.Reflection.ReflectionTypeLoadException ex)
         {
-            types = ex.Types;
+            return ex.Types;
         }
         catch (Exception)
         {
             return new Type[0];
         }
-        return types.Where(type => type != null);
     }
 
     private static Func<object, object> Prepare(string name, string of, string path, Type type, System.Reflection.MemberInfo member)

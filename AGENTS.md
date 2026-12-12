@@ -45,14 +45,14 @@ Each loads when a file matching its `paths:` is read; otherwise read the one the
 
 - `.claude/rules/instances.md` — the launcher contract doc, reading the instance id, per-id stores, own-instance mode (`UNITY_INSPECTOR_INSTANCE_ID`), target, the launcher probe, ownership and unplaceable instances, an instance on another machine and its endpoint record, launch and stop, the gone marker, `owner.pid` claims, the help channel
 - `.claude/rules/game-process.md` — spawning processes, the launch commands' stderr drain, detection through `ownedGameProcesses()`, `launch_game`'s order and repeat rule, `pollUntilResponsive()`
-- `.claude/rules/connection.md` — the handshake and token search, command timeouts, lockstep advance pacing, the standby connection and the stop's teardowns, cancellation
+- `.claude/rules/connection.md` — the handshake and token search, command timeouts, lockstep advance pacing, the standby connection and the stop's teardowns, the capture script's loads and leftovers, cancellation
 - `.claude/rules/wrapper.md` — the session-end stop and its reaper, the pipes, the wrapper's imports, the temp folder
 - `.claude/rules/game-cli.md` — `game.js`: the launcher settings it takes from the MCP config, what `call` prints, what an end of `serve` removes, the temp folder, `check`'s code copy
 - `.claude/rules/checks.md` — the check runner, the proof of loaded builds
 - `.claude/rules/check-logs.md` — a check's launch logs and BroMaker Issues
 - `.claude/rules/check-compare.md` — a check's comparisons and expected results
 - `.claude/rules/reads.md` — the pre-run check, declared reads, the event patches, the event hook and the conditions a step waits for or acts on
-- `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, the mod reply fields the server branches on, `execute_script`'s source, argument checking, the compiled C# limits, the sweep guards in `index.js`, adding a tool
+- `.claude/rules/tool-behavior.md` — per-tool behavior and reply fields, the mod reply fields the server branches on, `execute_script`'s source, argument checking, the compiled C# limits, the sweep guards in `index.js`, adding a tool, the library scripts' type cache
 - `.claude/rules/input.md` — `simulate_input`: plan parsing, frame reads and counting, which controller reads a press, actions, `binding`
 - `.claude/rules/plan-runner.md` — conditions in plans: the runner's mod calls, ticks and frame offsets, end paths, result shape, `planBound()`
 - `.claude/rules/scripts.md` — `run_test_script`'s step args, saved values and conditioned plans, its `clip` recordings, and the draw order of held frames

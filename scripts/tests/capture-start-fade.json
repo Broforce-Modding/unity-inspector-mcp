@@ -1,0 +1,233 @@
+{
+  "name": "capture loaded during a level's start fade",
+  "description": "Loads the capture script capture_animations loads, taken from the server's own source as a sweep sends it, with execute_script on the frame go_to_level answers, while the level's own opening fade still covers the screen, and sweeps the idle state of player 0's Rambro into a folder of its own once its done sentinel lands. The step before the load reads the Fader active over a released bro on that same frame, and the step after the sweep reads its capture.json for a frame whose renderers drew no pixel into the crop and for a state swept with cells. It sets Rambro as player 0's next spawn through Swap Bros Mod before the load, recording Swap Bros Mod's selection and alwaysChosen first and putting them back. Held in lockstep; ends, and cleans up, by unloading the script, putting the selection back, removing its folder and reloading campaign 0 level 2.",
+  "hold": true,
+  "steps": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nif (main == null) return \"Swap Bros Mod is not loaded\";\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nbool always = (bool)HarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").GetValue(set);\nd.SetData(\"uimtest.captureFadeSelection\", new object[] { selection.Clone(), always });\nreturn \"recorded the selection \" + string.Join(\",\", selection.Select(i => i.ToString()).ToArray()) + \", alwaysChosen \" + always;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "recorded the selection"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "foreach (var old in System.IO.Directory.GetDirectories(System.IO.Path.GetTempPath(), \"capture-start-fade-*\"))\n{\n  string oldPid = System.IO.Path.GetFileName(old).Substring(\"capture-start-fade-\".Length);\n  int pid;\n  if (!int.TryParse(oldPid, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out pid) || pid.ToString(System.Globalization.CultureInfo.InvariantCulture) != oldPid) continue;\n  try { System.Diagnostics.Process.GetProcessById(pid).Close(); continue; } catch (System.ArgumentException) { }\n  try { System.IO.Directory.Delete(old, true); } catch (System.IO.IOException) { }\n}\nvar dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"capture-start-fade-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nSystem.IO.Directory.CreateDirectory(dir);\nvar states = System.IO.Path.Combine(dir, \"states.json\");\nSystem.IO.File.WriteAllText(states, \"{\\\"params\\\": {}, \\\"states\\\": [{\\\"name\\\": \\\"idle\\\", \\\"setup\\\": {\\\"frozenTime\\\": 0.0, \\\"health\\\": 3, \\\"throwingHeldObject\\\": false, \\\"doingMelee\\\": false, \\\"usingSpecial\\\": false, \\\"usingPockettedSpecial\\\": false, \\\"usingSpecial2\\\": false, \\\"usingSpecial3\\\": false, \\\"usingSpecial4\\\": false, \\\"actionState\\\": \\\"Idle\\\", \\\"ducking\\\": false, \\\"holdingHighFive\\\": false, \\\"releasingHighFive\\\": false, \\\"rollingFrames\\\": 0, \\\"currentGesture\\\": \\\"None\\\", \\\"stunTime\\\": 0.0, \\\"isAirFlexing\\\": false, \\\"gettingUpFromElbowSlam\\\": false, \\\"gunFrame\\\": 0}, \\\"step\\\": {\\\"field\\\": \\\"frame\\\", \\\"values\\\": [0]}, \\\"expect\\\": {\\\"sheet\\\": \\\"main\\\", \\\"row\\\": 1, \\\"cols\\\": [0, 0]}}]}\");\nreturn \"{\\\"dir\\\": \\\"\" + dir.Replace(\"\\\\\", \"/\") + \"\\\", \\\"states\\\": \\\"\" + states.Replace(\"\\\\\", \"/\") + \"\\\"}\";"
+      },
+      "save": "files",
+      "expect": {
+        "success": true,
+        "contains": [
+          "states"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "playerNum": 0,
+        "nextSpawn": true
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "\"nextBro\": \"Rambro\"",
+          "\"appliesThisLevel\": true"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var f = Fader.instance;\nif (f == null || !f.gameObject.activeInHierarchy) return \"the level's fade was over before the load\";\nfloat counter = (float)typeof(Fader).GetField(\"counter\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(f);\nvar hero = HeroController.players[0] == null ? null : HeroController.players[0].character;\nif (hero == null || !hero.IsAlive() || hero.isOnHelicopter || !hero.enabled || !hero.gameObject.activeInHierarchy) return \"the level's fade covers the screen, but player 0's bro is not released\";\nreturn \"the level's fade covers the screen at counter \" + counter.ToString(\"0.000\", System.Globalization.CultureInfo.InvariantCulture) + \" over a released \" + hero.GetType().Name;"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "the level's fade covers the screen at counter",
+          "over a released Rambro"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/1",
+          "statesFile": "{{files.states}}",
+          "player": "0"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/1\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var path = \"{{files.dir}}/1/capture.json\";\nvar doc = Newtonsoft.Json.Linq.JObject.Parse(System.IO.File.ReadAllText(path));\nint uncontributed = 0;\nint swept = 0;\nforeach (var state in doc[\"states\"])\n{\n  int cells = 0;\n  foreach (var frame in state[\"frames\"])\n  {\n    var contributed = frame[\"contributed\"];\n    if (contributed == null) continue;\n    if ((bool)contributed) cells++;\n    else if (frame[\"cellEmpty\"] == null || !(bool)frame[\"cellEmpty\"]) uncontributed++;\n  }\n  if (state[\"skipped\"].Type == Newtonsoft.Json.Linq.JTokenType.Null && cells > 0) swept++;\n}\nvar noPixel = doc[\"errors\"].Select(e => (string)e).Where(e => e.Contains(\"contributed no pixel to the crop\")).ToArray();\nstring said = uncontributed == 0 && noPixel.Length == 0 ? \"no frame drew no pixel\" : uncontributed + \" frames drew no pixel: \" + string.Join(\"; \", noPixel);\nreturn said + (swept > 0 ? \", and a state swept with cells\" : \", and no state swept with cells\");"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "no frame drew no pixel",
+          "a state swept with cells"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"capture-start-fade-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nreturn \"removed\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "removed"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"capture-start-fade-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nreturn \"removed\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "removed"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

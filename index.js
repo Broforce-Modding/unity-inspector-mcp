@@ -2197,7 +2197,7 @@ function toolDefinitions({ launchHelp = "", instances = false } = {}) {
               items: { type: "string" },
               description: "State lists layered in order, later entries winning: the server's list names or absolute paths (default: base-states.json)",
             },
-            settle: { type: "number", minimum: 0, description: "Seconds after the level's player spawns, at least 0.5 (default: 3)" },
+            settle: { type: "number", minimum: 0, description: "Seconds after the level's player spawns (default: 3)" },
             swapTimeout: { type: "number", minimum: 1, description: "Seconds for the swap (default: 15)" },
             timeout: { type: "number", minimum: 1, description: "Seconds per wait, and per state swept (default: 60)" },
             player: { type: "integer", minimum: 0, maximum: 3 },

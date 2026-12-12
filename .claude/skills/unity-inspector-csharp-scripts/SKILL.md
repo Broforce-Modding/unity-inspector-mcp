@@ -53,7 +53,7 @@ public static class MyScript
 ## Rules and Limits
 
 - `Unload()` must fully undo `Main()`. `ScriptContext.Args` in `Unload()` holds the args of the run being unloaded.
-- A script logging after `Main()` returns keeps `ScriptContext.Logger` in a field set in `Main()`: read later, it logs without the `[Script:name]` prefix. Never log through `UnityEngine.Debug.Log`: its output never reaches the Unity Mod Manager log.
+- A script logging after `Main()` returns keeps `ScriptContext.Logger` in a field set in `Main()`: read later, it logs without the `[Script:name]` prefix. Never log through `UnityEngine.Debug.Log`: Unity Mod Manager doesn't capture its output, which goes to Unity's player log, a file Steam's Windows build doesn't write by default.
 - MonoBehaviours die on scene load unless marked `DontDestroyOnLoad`; `ScriptContext.GameObjects` handles cleanup, not persistence.
 - `Object` is `UnityEngine.Object`. A bare `Main` is the Unity Inspector Mod's own; another mod's `Main` takes its full name or an alias.
 - .NET 3.5: no `GetValueOrDefault`, `async`/`await`, `string.IsNullOrWhiteSpace` or `@$"` strings (use `$@"`), and `string.Join` needs a `string[]`, so call `.ToArray()` on a list first. No local functions either: use a delegate local.

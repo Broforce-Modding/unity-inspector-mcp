@@ -81,6 +81,7 @@ test('readScriptSource loads a library script by bare name', async () => {
 const SHIPPED_TEST_SCRIPTS = [
   'bros.json',
   'capture-helpers.json',
+  'capture-start-fade.json',
   'compile-retention.json',
   'component-type-lookup.json',
   'evaluator-rebuild.json',
@@ -102,6 +103,7 @@ const SHIPPED_TEST_SCRIPTS = [
   'scenario-player-join.json',
   'scripts-lifecycle.json',
   'spawning.json',
+  'sweep-capture-patches.json',
   'using-alias.json',
 ];
 

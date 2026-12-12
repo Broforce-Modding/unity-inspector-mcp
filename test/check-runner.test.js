@@ -134,7 +134,7 @@ test("a failed identity check's note reads the whole log read from a server star
 const checkOf = (args) => /[/\\]checks[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
 const ping = [{ command: 'ping' }];
 
-test('a Windows-build launch accounts its player log and game output as absent, a Linux launch lacking them as missing', async (t) => {
+test('a Windows-build launch accounts its game output as absent and a player log it lacks as missing, a Linux launch lacking either as missing', async (t) => {
   for (const platform of ['WindowsPlayer', 'LinuxPlayer']) {
     answerRunTestScript(() => passed);
     answerTool('launch_game', ({ id, dir: instanceDir }) => {
@@ -154,10 +154,10 @@ test('a Windows-build launch accounts its player log and game output as absent, 
     const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
 
     const launch = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'accounting.json'), 'utf8'));
-    const unwritten = platform === 'WindowsPlayer' ? 'absent' : 'missing';
-    assert.deepEqual({ player: launch.logs.player, umm: typeof launch.logs.umm, output: launch.logs.output }, { player: unwritten, umm: 'object', output: unwritten }, platform);
+    const output = platform === 'WindowsPlayer' ? 'absent' : 'missing';
+    assert.deepEqual({ player: launch.logs.player, umm: typeof launch.logs.umm, output: launch.logs.output }, { player: 'missing', umm: 'object', output }, platform);
     const run = JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8'));
-    assert.equal(run.ok, platform === 'WindowsPlayer', platform);
+    assert.equal(run.ok, false, platform);
   }
 });
 

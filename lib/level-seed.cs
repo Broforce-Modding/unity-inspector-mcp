@@ -201,6 +201,8 @@
     private static readonly HashSet<System.Reflection.MethodBase> spawnTargets = new HashSet<System.Reflection.MethodBase>();
     private static System.Reflection.MethodBase patching;
     private static bool sweepInstalled;
+    private static string sweepStage;
+    private static int sweepProgress;
     private static System.Reflection.MethodInfo release;
     private static readonly List<System.Reflection.FieldInfo> stampFields = new List<System.Reflection.FieldInfo>();
     private static readonly List<object> stampValues = new List<object>();
@@ -640,20 +642,47 @@
             sweepInstalled = false;
             AppDomain.CurrentDomain.SetData(SweepSlot, new object[] { SourceHash, typeof(LevelSeed) });
         }
-        PatchUnits(hook, seededUnits, scannedAssemblies, unrebuiltUnits);
+        Func<bool> counted = () =>
+        {
+            sweepProgress++;
+            return false;
+        };
+        sweepStage = "units";
+        PatchUnits(hook, seededUnits, scannedAssemblies, unrebuiltUnits, counted);
         if (!sweepInstalled)
         {
+            sweepStage = "spawns";
             PatchSpawns(hook, false, unrebuiltUnits);
             PinVariant(hook, unrebuiltUnits);
             sweepInstalled = true;
         }
-        List<string> failed = PatchCallers(hook, unrebuiltUnits);
+        sweepStage = "callers";
+        List<string> failed = PatchCallers(hook, unrebuiltUnits, counted);
         if (failed.Count > 0) throw new Exception("Could not patch the callers that inline a patched method: " + string.Join("; ", failed.ToArray()));
         unrebuiltUnits.Clear();
+        sweepStage = "gate";
         ResetSpawns(salt, false);
         pinnedVariant = variant;
         active = true;
         sweepGate[0] = true;
+    }
+
+    public static string SweepProgress()
+    {
+        return InstallReport(sweepStage ?? "units", sweepProgress + spawnTargets.Count);
+    }
+
+    // A caller rebuild's first target builds the caller index, whose walk resumes where a stop left it
+    public static string InstallReport(string stage, int progress)
+    {
+        object[] walk = AppDomain.CurrentDomain.GetData(WalkSlot) as object[];
+        if (stage == "callers" && walk != null && walk.Length == 6)
+        {
+            int[] at = (int[])walk[1];
+            // The radix must exceed every walked file's Cecil type count, Assembly-CSharp's 2397 the largest
+            return "{\"stage\": \"assembly walk\", \"progress\": " + ((long)at[0] * 1000000 + at[1]) + "}";
+        }
+        return "{\"stage\": \"" + stage + "\", \"progress\": " + progress + "}";
     }
 
     private static bool[] SweepGate()
@@ -753,7 +782,7 @@
     }
 
     // Harmony wraps a stop landing in its detour in a HarmonyException
-    private static bool Aborting(Exception ex)
+    public static bool Aborting(Exception ex)
     {
         if ((System.Threading.Thread.CurrentThread.ThreadState & System.Threading.ThreadState.AbortRequested) != 0) return true;
         for (; ex != null; ex = ex.InnerException)
@@ -965,7 +994,7 @@
                                     {
                                         Type closed = Resolve(name[0]);
                                         Type[] arguments = name.Skip(1).Select(argument => Resolve(argument)).ToArray();
-                                        if (closed == null || arguments.Contains(null)) continue;
+                                        if (closed == null || arguments.Any(argumentType => argumentType == null)) continue;
                                         System.Reflection.MethodBase copy = closed == owner ? caller : System.Reflection.MethodBase.GetMethodFromHandle(caller.MethodHandle, closed.TypeHandle);
                                         copies.Add(caller.IsGenericMethodDefinition ? ((System.Reflection.MethodInfo)copy).MakeGenericMethod(arguments) : copy);
                                     }
@@ -1786,7 +1815,7 @@
         return type == null ? null : AccessTools.DeclaredField(type, part[1]);
     }
 
-    private static Type LoadedType(string name)
+    public static Type LoadedType(string name)
     {
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {

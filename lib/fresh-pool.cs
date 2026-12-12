@@ -3,12 +3,13 @@
     private static Func<bool> held;
     private static Dictionary<Effects.EffectPool, List<Effects.IPoolableEffect>> setAside;
 
-    public static void Patch(Harmony harmony, Func<bool> whileHeld)
+    public static void Patch(Harmony harmony, Func<bool> whileHeld, Action<System.Reflection.MethodInfo, HarmonyMethod> patch = null)
     {
         held = whileHeld;
+        if (patch == null) patch = (method, prefix) => harmony.Patch(method, prefix: prefix);
         HarmonyMethod setBankAside = new HarmonyMethod(AccessTools.Method(typeof(FreshPool), "SetBankAside"));
-        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Request"), prefix: setBankAside);
-        harmony.Patch(AccessTools.Method(typeof(Effects.EffectPool), "Return"), prefix: setBankAside);
+        patch(AccessTools.Method(typeof(Effects.EffectPool), "Request"), setBankAside);
+        patch(AccessTools.Method(typeof(Effects.EffectPool), "Return"), setBankAside);
     }
 
     private static Dictionary<Effects.EffectPool, List<Effects.IPoolableEffect>> SetAside()

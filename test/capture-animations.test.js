@@ -15,6 +15,7 @@ import {
   DEFAULT_SETTLE_MS,
   DEFAULT_STATES_PATH,
   SCRIPT_PATH,
+  SCRIPT_HASH_TOKEN,
   SCRIPT_INCLUDES,
   DEFAULT_SWAP_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
@@ -26,6 +27,8 @@ import {
   SPAWN_SEED_SALT,
   SPAWN_SEED_SCRIPT,
   PROBE_MARK,
+  INSTALL_PROGRESS_MARK,
+  installProgressCode,
   spawnSeedSource,
   STATES_COPY_NAME,
   OUT_MARKER,
@@ -836,7 +839,8 @@ function fakeSlot() {
   const literal = '("(?:[^"\\\\]|\\\\.)*")';
   const claimPattern = new RegExp(`!= ${literal} && .*new object\\[\\] \\{ ${literal}, ${literal}, UnityEngine\\.Time\\.realtimeSinceStartup \\+ ([\\d.]+)f \\}`, 's');
   const releasePattern = new RegExp(`\\(live\\[0\\] as string\\) == ${literal}`);
-  const fake = { slot: null, now: 0, claims: [] };
+  const renewPattern = new RegExp(`\\(live\\[0\\] as string\\) == ${literal};\\nif \\(mine\\) .*new object\\[\\] \\{ ${literal}, ${literal}, UnityEngine\\.Time\\.realtimeSinceStartup \\+ ([\\d.]+)f \\}`);
+  const fake = { slot: null, now: 0, claims: [], renewals: [] };
   fake.answer = (request, socket) => {
     if (request.method === 'execute_script') {
       fake.slot = { live: request.params.args.outDir };
@@ -860,6 +864,15 @@ function fakeSlot() {
         fake.claims.push({ token, out, lease });
       }
       reply(socket, request.id, { success: true, resultSet: true, result: held });
+      return true;
+    }
+    const renewal = renewPattern.exec(code);
+    if (renewal) {
+      const [token, lease] = [JSON.parse(renewal[1]), Number(renewal[4])];
+      const mine = Boolean(fake.slot && fake.slot.token === token);
+      if (mine) fake.slot = { ...fake.slot, leaseEnd: fake.now + lease };
+      fake.renewals.push({ token, lease, mine });
+      reply(socket, request.id, { success: true, resultSet: true, result: mine });
       return true;
     }
     const release = releasePattern.exec(code);
@@ -989,6 +1002,50 @@ test('an expired claim is taken over', { timeout: sweepCeiling({}, 2) }, async (
   assert.notEqual(fake.claims[fake.claims.length - 1].token, 'stale');
 });
 
+const LEFTOVER_SCRIPT = 'animation-capture-4242-0a1b2c';
+
+async function sweepPastLeftover(t, leftover) {
+  const fake = fakeSlot();
+  const loaded = new Map([[leftover, ['AnimationCapture', 'AnimationCapture+LiveClaim']], ['pointer-hover', ['PointerHover']]]);
+  // The mod's own refusal: a loaded script's top-level AnimationCapture refuses every other compile declaring it
+  const { client, seen } = await slotStub(t, fake, (request, socket) => {
+    if (request.method === 'list_active_scripts') {
+      const scripts = [...loaded].map(([name, types]) => ({ name, origin: null, hasUnload: true, trackedObjects: 0, types }));
+      reply(socket, request.id, { count: scripts.length, scripts });
+      return true;
+    }
+    if (request.method === 'unload_script' && loaded.delete(request.params.name)) {
+      reply(socket, request.id, { success: true, scriptName: request.params.name });
+      return true;
+    }
+    if (request.method === 'execute_script' && loaded.has(leftover)) {
+      reply(socket, request.id, {
+        success: false,
+        error: `Type 'AnimationCapture' is already declared by loaded script '${leftover}'. Unload that script with unload_script or rename the type; with both loaded, neither execute_code nor another script could name it.`,
+      });
+      return true;
+    }
+    return false;
+  });
+
+  const result = await runCapture(await captureOptionsFor(t), client, { pollMs: 5 });
+  assert.equal(result.outcome.status, 'done');
+  assert.deepEqual(seen.map(describeLine), [
+    'ping', 'claim', 'game_state', 'execute_script capture', 'list_active_scripts', 'renew',
+    `unload_script ${leftover}`, 'execute_script capture', 'unload_script capture',
+  ], 'the refused load, the list, the claim renewed, the leftover alone unloaded, then the load again');
+  assert.deepEqual(fake.renewals.map((renewal) => [renewal.token, renewal.mine]), [[fake.claims[0].token, true]]);
+  assert.ok(fake.renewals[0].lease * 1000 >= commandTimeout('unload_script') + commandTimeout('execute_script'), 'the renewal covers the unload and the load');
+}
+
+test('a capture script a killed server left loaded is unloaded, and the sweep loads its own, while its claim still holds the game', { timeout: sweepCeiling({}) }, async (t) => {
+  await sweepPastLeftover(t, LEFTOVER_SCRIPT);
+});
+
+test('a capture script a killed server\'s run step left loaded under its own name is found by the type it declares, and unloaded', { timeout: sweepCeiling({}) }, async (t) => {
+  await sweepPastLeftover(t, 'capture_animations');
+});
+
 test('the lease covers every wait and command of its setup at normal speed, each frame lockstep runs at its allowance', () => {
   const poll = commandTimeout('game_state');
   const press = commandTimeout('simulate_input', { action: 'start', duration: 200 });
@@ -1029,8 +1086,10 @@ const describeLine = (request) => {
   }
   if (request.method === 'execute_code') {
     if (request.params.code.startsWith(PROBE_MARK)) return 'probe';
+    if (request.params.code.startsWith(INSTALL_PROGRESS_MARK)) return 'progress';
     if (request.params.code.includes('bool mine = held == null')) return 'lease';
-    return request.params.code.includes(', null);') ? 'release' : 'claim';
+    if (request.params.code.includes(', null);')) return 'release';
+    return request.params.code.includes('bool mine = live != null && live.Length == 3') ? 'renew' : 'claim';
   }
   if (request.method === 'execute_script' || request.method === 'unload_script') {
     const { name } = request.params;
@@ -1040,7 +1099,7 @@ const describeLine = (request) => {
   return request.method;
 };
 
-async function heldGame(t, { at = slotState(RAMBRO_OBJECT), hold = null, answer = null, finish = true } = {}) {
+async function heldGame(t, { at = slotState(RAMBRO_OBJECT), hold = null, answer = null, finish = true, spawnSeed = null } = {}) {
   const fake = fakeSlot();
   const stub = await startGameStub((request, socket) => {
     if (answer && answer(request, socket) === true) return;
@@ -1052,11 +1111,64 @@ async function heldGame(t, { at = slotState(RAMBRO_OBJECT), hold = null, answer 
       writeNow(path.join(request.params.args.outDir, 'done'), '');
     }
     reply(socket, request.id, { success: true });
-  }, { hold });
+  }, { hold, spawnSeed });
   const client = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(async () => { client.disconnect(); await stub.close(); });
   return { client, fake, stub, sent: () => stub.lines.map(describeLine) };
 }
+
+const STOPPED_MAIN = 'Main() was stopped: it was still running after 15s of CPU time, so it was ended at its next loop iteration or method call. The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.';
+
+test('a capture or spawn hook load the mod stops at its run limit is unloaded and loaded again while each stop finds its install further on, renewing the claim each time, and the sweep goes on', { timeout: sweepCeiling({ bro: 'Rambro' }) }, async (t) => {
+  const stops = {
+    spawn: [{ stage: 'units', progress: 3 }, { stage: 'units', progress: 5 }],
+    capture: [{ stage: 'patches', progress: 40 }, { stage: 'callers', progress: 40 }],
+  };
+  const leases = [];
+  const { client, sent } = await heldGame(t, {
+    spawnSeed: true,
+    answer: (request, socket) => {
+      const code = request.params?.code ?? '';
+      if (request.method === 'execute_code' && code.includes('bool mine = held == null')) {
+        leases.push(code);
+        reply(socket, request.id, { success: true, resultSet: true, result: true });
+        return true;
+      }
+      const script = request.params?.name === SCRIPT_NAME ? 'capture' : request.params?.name === SPAWN_SEED_SCRIPT ? 'spawn' : null;
+      if (request.method === 'execute_script' && stops[script]?.length > 0) {
+        stops[script].current = stops[script].shift();
+        reply(socket, request.id, { success: false, loaded: true, error: STOPPED_MAIN });
+        return true;
+      }
+      if (request.method === 'execute_code' && code.startsWith(INSTALL_PROGRESS_MARK)) {
+        const which = code.includes('UnityInspector.LevelSeed.SweepResident') ? 'spawn' : 'capture';
+        reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify(stops[which].current) });
+        return true;
+      }
+      return answerSpawnSeed(request, socket);
+    },
+  });
+  const result = await runCapture(await captureOptionsFor(t, { bro: 'Rambro' }), client, { pollMs: 5 });
+  assert.equal(result.outcome.status, 'done');
+  const lines = sent();
+  const span = (from, to) => lines.slice(lines.indexOf(from), lines.indexOf(to) + 1);
+  const resumed = (name) => ['progress', `unload_script ${name}`, 'lease', `execute_script ${name}`];
+  assert.deepEqual(span('execute_script spawn hook', 'swap_bro'), ['execute_script spawn hook', ...resumed('spawn hook'), ...resumed('spawn hook'), 'swap_bro']);
+  assert.deepEqual(span('execute_script capture', 'lockstep run'), ['execute_script capture', ...resumed('capture'), ...resumed('capture'), 'lockstep run'],
+    'a move to a later stage with no new count is progress too');
+  assert.equal(leases.length, 4);
+});
+
+test('a spawn hook\'s install progress is read at LevelSeed\'s own hash, whatever class the hook includes before LevelSeed', () => {
+  const hashOf = (name) => declareOnce([name], '').keys[0].split('@')[1];
+  const hook = includeClasses([
+    'public static class Hook', '{', '    public static void Main()', '    {', '        LevelSeed.SeedSpawns(true, 0, 0);', '    }', '',
+    '    // #include FreshPool', '    // #include LevelSeed', '}', '',
+  ].join('\n'), ['FreshPool', 'LevelSeed']);
+  const progress = installProgressCode(hook);
+  assert.ok(progress.includes(`"${hashOf('LevelSeed')}"`), progress);
+  assert.ok(!progress.includes(hashOf('FreshPool')));
+});
 
 const level10 = { level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 1000 };
 
@@ -1132,7 +1244,7 @@ test('lockstep and the level seeding are released on every way a sweep ends but 
   start = sent().length;
   refuse = 'execute_script';
   await assert.rejects(runCapture(await captureOptionsFor(t), client, { pollMs: 5 }), /execute_script refused/);
-  assert.deepEqual(tail(start, 4), ['execute_script capture', 'lockstep end', 'release', 'unload_script capture'], 'a capture script that would not start');
+  assert.deepEqual(tail(start, 5), ['execute_script capture', 'list_active_scripts', 'lockstep end', 'release', 'unload_script capture'], 'a capture script that would not start');
   refuse = null;
 
   start = sent().length;
@@ -2718,7 +2830,8 @@ test('teardown still runs when the sweep throws', { timeout: 20000 }, async (t) 
     /Compilation failed[\s\S]*error CS0103/,
   );
 
-  assert.deepEqual(seen, ['ping', 'execute_code', 'game_state', 'execute_script', 'execute_code', 'unload_script'], 'the claim released, then the teardown');
+  assert.deepEqual(seen, ['ping', 'execute_code', 'game_state', 'execute_script', 'list_active_scripts', 'execute_code', 'unload_script'],
+    'no leftover capture script listed, so the claim released, then the teardown');
 });
 
 test('mergeStates lets a later layer replace an entry of the same name in place', () => {
@@ -3619,7 +3732,8 @@ test('runCapture hands the script a backdrop and always sends the shared render 
   assert.ok(source.endsWith(`${backdrop}\n${crop}\n${order}\n${claimRule}\n${pool}\n${clock}\n${seed}\n}\n`), 'the classes close the capture class, in their include lines\' order');
   assert.equal(source.length, script.length - '    // #include PlainBackdrop'.length - '    // #include SceneCrop'.length - '    // #include OpaqueOrder'.length - '    // #include LiveClaim'.length
     - '    // #include FreshPool'.length - '    // #include PhaseClock'.length - '    // #include LevelSeed'.length
-    + backdrop.length + crop.length + order.length + claimRule.length + pool.length + clock.length + seed.length, 'only the include lines are replaced');
+    + backdrop.length + crop.length + order.length + claimRule.length + pool.length + clock.length + seed.length - `"${SCRIPT_HASH_TOKEN}"`.length + 18,
+  'only the include lines and the source hash are replaced');
 
   seen.length = 0;
   await run({ backdrop: null });

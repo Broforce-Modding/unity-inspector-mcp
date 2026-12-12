@@ -1,0 +1,550 @@
+{
+  "name": "sweep capture patches once per launch",
+  "description": "Runs the capture script capture_animations loads, taken from the server's own source as a sweep sends it, through five whole sweeps in one launch, each loaded with execute_script and unloaded with unload_script as a sweep is, each sweeping the idle and melee_knife_standing states of player 0's bro into a folder of its own once its done sentinel lands: two of Rambro, then, after a swap to Brommando, one of Brommando and one of Brommando with suppress false, then, after a swap back, one of Rambro. Harmony's replacement count (HarmonySharedState.originals) is read after each unload and once the swap back to Rambro has settled. Before Brommando's first sweep it leaves two of the resident's patches as a Main() stopped inside their Patch would: the SkipDuringSweep prefix on InvulnerabilityFlash.LateUpdate taken off and that on ReactionBubble.Update left on, each key moved from the recorded set to the in-flight one, and after that sweep it counts the capture prefixes on each. Its report gives the replacements built by the second sweep, which repeats the first's class and mode, by the sweep switching to suppress false, and by the sweep back to Rambro with suppression on, and the capture prefixes on the two interrupted methods. It records Swap Bros Mod's selection before its swaps and puts it back. Held in lockstep; opens with the campaign 0 level 2 load and ends, and cleans up, by unloading the script, putting the selection back, removing its folders and reloading the level.",
+  "hold": true,
+  "steps": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
+      },
+      "until": {
+        "timeout": 90,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "settled in"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nif (main == null) return \"recorded no selection: Swap Bros Mod is not loaded\";\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nd.SetData(\"uimtest.sweepPinSelection\", selection.Clone());\nreturn \"recorded the selection \" + string.Join(\",\", selection.Select(i => i.ToString()).ToArray());"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "recorded"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (!LevelSelectionController.IsCampaignScene || HeroController.Instance == null || Map.Instance == null) return \"waiting: no level\";\nif (PauseController.pauseStatus != PauseStatus.UnPaused || CutsceneController.InCutscene) return \"waiting: paused or in a cutscene\";\nvar hero = HeroController.players[0] == null ? null : HeroController.players[0].character;\nif (hero == null || !hero.IsAlive()) return \"waiting: no live bro\";\nif (hero.isOnHelicopter || !hero.enabled || !hero.gameObject.activeInHierarchy) return \"waiting: the bro is not released yet\";\nreturn \"sweepable\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "sweepable"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "foreach (var old in System.IO.Directory.GetDirectories(System.IO.Path.GetTempPath(), \"sweep-capture-patches-*\"))\n{\n  string oldPid = System.IO.Path.GetFileName(old).Substring(\"sweep-capture-patches-\".Length);\n  int pid;\n  if (!int.TryParse(oldPid, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out pid) || pid.ToString(System.Globalization.CultureInfo.InvariantCulture) != oldPid) continue;\n  try { System.Diagnostics.Process.GetProcessById(pid).Close(); continue; } catch (System.ArgumentException) { }\n  try { System.IO.Directory.Delete(old, true); } catch (System.IO.IOException) { }\n}\nvar dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"sweep-capture-patches-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nSystem.IO.Directory.CreateDirectory(dir);\nvar states = System.IO.Path.Combine(dir, \"states.json\");\nSystem.IO.File.WriteAllText(states, \"{\\\"params\\\": {}, \\\"states\\\": [{\\\"name\\\": \\\"idle\\\", \\\"setup\\\": {\\\"frozenTime\\\": 0.0, \\\"health\\\": 3, \\\"throwingHeldObject\\\": false, \\\"doingMelee\\\": false, \\\"usingSpecial\\\": false, \\\"usingPockettedSpecial\\\": false, \\\"usingSpecial2\\\": false, \\\"usingSpecial3\\\": false, \\\"usingSpecial4\\\": false, \\\"actionState\\\": \\\"Idle\\\", \\\"ducking\\\": false, \\\"holdingHighFive\\\": false, \\\"releasingHighFive\\\": false, \\\"rollingFrames\\\": 0, \\\"currentGesture\\\": \\\"None\\\", \\\"stunTime\\\": 0.0, \\\"isAirFlexing\\\": false, \\\"gettingUpFromElbowSlam\\\": false, \\\"gunFrame\\\": 0}, \\\"step\\\": {\\\"field\\\": \\\"frame\\\", \\\"values\\\": [0]}, \\\"expect\\\": {\\\"sheet\\\": \\\"main\\\", \\\"row\\\": 1, \\\"cols\\\": [0, 0]}, \\\"note\\\": \\\"ChangeFrame's Idle arm -> AnimateIdle; the !ducking arm falls through to AnimateActualIdleFrames (frame % 1 is always 0). BroBase.AnimateActualIdleFrames forwards to the base method only while BroBase.gettingUpFromElbowSlam and BroBase.isAirFlexing are false. gunFrame is pinned at 0, since the gun cell is written only while gunFrame <= 0.\\\"}, {\\\"name\\\": \\\"melee_knife_standing\\\", \\\"requires\\\": {\\\"canDoIndependentMeleeAnimation\\\": false}, \\\"exceptClasses\\\": [\\\"SuicideBro\\\"], \\\"setup\\\": {\\\"frozenTime\\\": 0.0, \\\"health\\\": 3, \\\"throwingHeldObject\\\": false, \\\"doingMelee\\\": true, \\\"usingSpecial\\\": false, \\\"usingPockettedSpecial\\\": false, \\\"usingSpecial2\\\": false, \\\"usingSpecial3\\\": false, \\\"usingSpecial4\\\": false, \\\"canDoIndependentMeleeAnimation\\\": false, \\\"meleeFollowUp\\\": false, \\\"meleeHasHit\\\": true, \\\"highFive\\\": false, \\\"standingMelee\\\": true, \\\"jumpingMelee\\\": false, \\\"dashingMelee\\\": false, \\\"rollingFrames\\\": 0, \\\"actionState\\\": \\\"Idle\\\", \\\"ducking\\\": false, \\\"currentMeleeType\\\": \\\"Knife\\\"}, \\\"step\\\": {\\\"field\\\": \\\"frame\\\", \\\"values\\\": [0, 1, 2, 3, 4, 5, 6]}, \\\"expect\\\": {\\\"sheet\\\": \\\"main\\\", \\\"row\\\": 1, \\\"cols\\\": [25, 31]}, \\\"knownMismatch\\\": \\\"frame 6 writes column 31 and then CancelMelee clears doingMelee and re-enters ChangeFrame (TestVanDammeAnim.CancelMelee, from BroBase.AnimateKnifeMelee's frame >= 6 branch), so the captured cell for the last step is the post-cancel pose rather than column 31\\\", \\\"note\\\": \\\"AnimateIdle's melee arm (doingMelee && !canDoIndependentMeleeAnimation) -> BroBase.AnimateMelee -> BroBase.AnimateKnifeMelee: 25 + Mathf.Clamp(frame, 0, 6) on row 1 while standingMelee. meleeFollowUp false keeps BroBase.AnimateMeleeCommon from rewinding frame, and highFive false blocks its mook-throw. Frame 3 calls BroBase.PerformKnifeMeleeAttack unconditionally (BroBase.AnimateKnifeMelee's frame == 3 branch); the harness patches it out for the sweep, so the frames still walk but nothing is hit. A bro with canDoIndependentMeleeAnimation true animates melee outside ChangeFrame (RunIndependentMeleeFrames, IndianaBrones.AnimateMelee), so the state requires it false. SuicideBro (the Suicide Horde hero) never plays it: SuicideBro.PressSpecial and SuicideBro.PressHighFiveMelee do nothing.\\\"}]}\");\nreturn \"{\\\"dir\\\": \\\"\" + dir.Replace(\"\\\\\", \"/\") + \"\\\", \\\"states\\\": \\\"\" + states.Replace(\"\\\\\", \"/\") + \"\\\"}\";"
+      },
+      "save": "files",
+      "expect": {
+        "success": true,
+        "contains": [
+          "states"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "playerNum": 0,
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (!LevelSelectionController.IsCampaignScene || HeroController.Instance == null || Map.Instance == null) return \"waiting: no level\";\nif (PauseController.pauseStatus != PauseStatus.UnPaused || CutsceneController.InCutscene) return \"waiting: paused or in a cutscene\";\nvar hero = HeroController.players[0] == null ? null : HeroController.players[0].character;\nif (hero == null || !hero.IsAlive()) return \"waiting: no live bro\";\nif (hero.isOnHelicopter || !hero.enabled || !hero.gameObject.activeInHierarchy) return \"waiting: the bro is not released yet\";\nreturn \"sweepable\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "sweepable"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/1",
+          "statesFile": "{{files.states}}",
+          "player": "0"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/1\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "first",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/2",
+          "statesFile": "{{files.states}}",
+          "player": "0"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/2\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "second",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var r = System.AppDomain.CurrentDomain.GetData(\"UnityInspector.AnimationCapture.Resident\") as object[];\nif (r == null) return \"no capture resident\";\nvar type = (System.Type)r[1];\nvar flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;\nvar patches = (System.Collections.Generic.HashSet<string>)type.GetField(\"patches\", flags).GetValue(null);\nvar patching = (System.Collections.Generic.HashSet<string>)type.GetField(\"patching\", flags).GetValue(null);\nvar stopped = HarmonyLib.AccessTools.DeclaredMethod(typeof(InvulnerabilityFlash), \"LateUpdate\");\nvar landed = HarmonyLib.AccessTools.DeclaredMethod(typeof(ReactionBubble), \"Update\");\nstring stoppedKey = patches.FirstOrDefault(k => k.StartsWith(stopped.MethodHandle.Value + \"/\"));\nstring landedKey = patches.FirstOrDefault(k => k.StartsWith(landed.MethodHandle.Value + \"/\"));\nif (stoppedKey == null || landedKey == null) return \"no recorded patch on InvulnerabilityFlash.LateUpdate or ReactionBubble.Update\";\nnew HarmonyLib.Harmony(\"unity-inspector-mcp.animation-capture\").Unpatch(stopped, HarmonyLib.HarmonyPatchType.Prefix, \"unity-inspector-mcp.animation-capture\");\npatches.Remove(stoppedKey);\npatching.Add(stoppedKey);\npatches.Remove(landedKey);\npatching.Add(landedKey);\nreturn \"interrupted\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "interrupted"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Brommando",
+        "playerNum": 0,
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (!LevelSelectionController.IsCampaignScene || HeroController.Instance == null || Map.Instance == null) return \"waiting: no level\";\nif (PauseController.pauseStatus != PauseStatus.UnPaused || CutsceneController.InCutscene) return \"waiting: paused or in a cutscene\";\nvar hero = HeroController.players[0] == null ? null : HeroController.players[0].character;\nif (hero == null || !hero.IsAlive()) return \"waiting: no live bro\";\nif (hero.isOnHelicopter || !hero.enabled || !hero.gameObject.activeInHierarchy) return \"waiting: the bro is not released yet\";\nreturn \"sweepable\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "sweepable"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/3",
+          "statesFile": "{{files.states}}",
+          "player": "0"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/3\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "third",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var stopped = HarmonyLib.Harmony.GetPatchInfo(HarmonyLib.AccessTools.DeclaredMethod(typeof(InvulnerabilityFlash), \"LateUpdate\"));\nvar landed = HarmonyLib.Harmony.GetPatchInfo(HarmonyLib.AccessTools.DeclaredMethod(typeof(ReactionBubble), \"Update\"));\nint stoppedCount = stopped == null ? 0 : stopped.Prefixes.Count(p => p.owner == \"unity-inspector-mcp.animation-capture\");\nint landedCount = landed == null ? 0 : landed.Prefixes.Count(p => p.owner == \"unity-inspector-mcp.animation-capture\");\nreturn \"{\\\"stopped\\\": \" + stoppedCount + \", \\\"landed\\\": \" + landedCount + \"}\";"
+      },
+      "save": "resumed",
+      "expect": {
+        "success": true,
+        "contains": [
+          "stopped"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/4",
+          "statesFile": "{{files.states}}",
+          "player": "0",
+          "suppress": "false"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/4\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "fourth",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "swap_bro",
+      "params": {
+        "broName": "Rambro",
+        "playerNum": 0,
+        "ignoreUnlocks": true
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (!LevelSelectionController.IsCampaignScene || HeroController.Instance == null || Map.Instance == null) return \"waiting: no level\";\nif (PauseController.pauseStatus != PauseStatus.UnPaused || CutsceneController.InCutscene) return \"waiting: paused or in a cutscene\";\nvar hero = HeroController.players[0] == null ? null : HeroController.players[0].character;\nif (hero == null || !hero.IsAlive()) return \"waiting: no live bro\";\nif (hero.isOnHelicopter || !hero.enabled || !hero.gameObject.activeInHierarchy) return \"waiting: the bro is not released yet\";\nreturn \"sweepable\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "sweepable"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "settled",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_script",
+      "params": {
+        "path": "capture_animations",
+        "args": {
+          "outDir": "{{files.dir}}/5",
+          "statesFile": "{{files.states}}",
+          "player": "0"
+        }
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = \"{{files.dir}}/5\";\nif (System.IO.File.Exists(dir + \"/error\")) return \"error: \" + System.IO.File.ReadAllText(dir + \"/error\");\nreturn System.IO.File.Exists(dir + \"/done\") ? \"the done sentinel landed\" : \"waiting: sweeping\";"
+      },
+      "until": {
+        "timeout": 60,
+        "interval": 1
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "done sentinel landed"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "success": true
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var shared = typeof(HarmonyLib.Harmony).Assembly.GetType(\"HarmonyLib.HarmonySharedState\");\nint replacements = ((System.Collections.ICollection)shared.GetField(\"originals\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).Count;\nreturn \"{\\\"replacements\\\": \" + replacements + \"}\";"
+      },
+      "save": "fifth",
+      "expect": {
+        "success": true,
+        "contains": [
+          "replacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "return \"{\\\"secondReplacements\\\": \" + ({{second.replacements}} - {{first.replacements}}) + \", \\\"switchReplacements\\\": \" + ({{fourth.replacements}} - {{third.replacements}}) + \", \\\"returnReplacements\\\": \" + ({{fifth.replacements}} - {{settled.replacements}}) + \", \\\"resumedStopped\\\": {{resumed.stopped}}, \\\"resumedLanded\\\": {{resumed.landed}}}\";"
+      },
+      "report": true,
+      "expect": {
+        "success": true,
+        "contains": [
+          "secondReplacements"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "restored"
+        ]
+      }
+    },
+    {
+      "command": "unload_script",
+      "params": {
+        "path": "capture_animations"
+      },
+      "expect": {
+        "notContains": [
+          "Unload() failed",
+          "Unload() was stopped",
+          "\"mainThreadAnswered\": false"
+        ]
+      }
+    },
+    {
+      "command": "execute_code",
+      "params": {
+        "code": "var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"sweep-capture-patches-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nreturn \"removed\";"
+      },
+      "expect": {
+        "success": true,
+        "contains": [
+          "removed"
+        ]
+      }
+    },
+    {
+      "command": "go_to_level",
+      "params": {
+        "campaignIndex": 0,
+        "levelIndex": 1
+      },
+      "expect": {
+        "success": true
+      }
+    }
+  ]
+}

@@ -44,11 +44,22 @@ public static class DumpHarmonyPatches
         }
         if (matches.Count == 0)
         {
+            // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
+            var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
+            if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
                 if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-                try { matches.AddRange(assembly.GetTypes().Where(t => t.Name == typeName)); }
-                catch { }
+                Type[] types;
+                if (!listed.TryGetValue(assembly, out types))
+                {
+                    try { types = assembly.GetTypes(); }
+                    catch (System.Reflection.ReflectionTypeLoadException partial) { types = partial.Types; }
+                    catch { types = new Type[0]; }
+                    listed[assembly] = types;
+                }
+                if (types.Any(listedType => listedType == null)) continue;
+                matches.AddRange(types.Where(t => t.Name == typeName));
             }
         }
         if (matches.Count > 1)

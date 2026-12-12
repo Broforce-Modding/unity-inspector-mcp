@@ -13,7 +13,7 @@
 
     public static bool Running { get { return on && Time.frameCount >= from; } }
 
-    public static void Patch(Harmony harmony, Action<string> log)
+    public static void Patch(Action<System.Reflection.MethodInfo, HarmonyMethod> patch, Action<string> log)
     {
         HarmonyMethod transpiler = new HarmonyMethod(AccessTools.Method(typeof(PhaseClock), "ToPhaseClock"));
         foreach (string entry in LevelSeed.ClockReaders)
@@ -34,10 +34,11 @@
                     log("Left " + part[0] + "." + part[1] + " as the game has it: it reads Time.time " + count + " times, expected " + part[2].Replace("|", " or "));
                     continue;
                 }
-                harmony.Patch(method, transpiler: transpiler);
+                patch(method, transpiler);
             }
             catch (Exception ex)
             {
+                if (LevelSeed.Aborting(ex)) throw;
                 log("Could not patch " + part[0] + "." + part[1] + " for its reads of Time.time: " + ex.Message);
             }
         }
@@ -66,9 +67,9 @@
         shaderClock = null;
     }
 
-    public static float Now()
+    public static float Over(float time)
     {
-        return Running ? (float)now : Time.time;
+        return Running ? (float)now : time;
     }
 
     private static bool ReadsTime(CodeInstruction instruction)
@@ -77,13 +78,15 @@
                && instruction.operand as System.Reflection.MethodInfo == TimeGetter;
     }
 
+    // The game's read stays, so the held audio's transpiler, which runs after this one, still finds it
     private static IEnumerable<CodeInstruction> ToPhaseClock(IEnumerable<CodeInstruction> instructions)
     {
-        System.Reflection.MethodInfo clock = AccessTools.Method(typeof(PhaseClock), "Now");
-        List<CodeInstruction> list = new List<CodeInstruction>(instructions);
-        foreach (CodeInstruction instruction in list)
+        System.Reflection.MethodInfo clock = AccessTools.Method(typeof(PhaseClock), "Over");
+        List<CodeInstruction> list = new List<CodeInstruction>();
+        foreach (CodeInstruction instruction in instructions)
         {
-            if (ReadsTime(instruction)) instruction.operand = clock;
+            list.Add(instruction);
+            if (ReadsTime(instruction)) list.Add(new CodeInstruction(System.Reflection.Emit.OpCodes.Call, clock));
         }
         return list;
     }
