@@ -10,6 +10,10 @@
     "control-enemies-mod": {
       "mask": true,
       "into": "Mods/Control Enemies Mod"
+    },
+    "test-bros": {
+      "folder": "TestBros",
+      "into": "BroMaker_Storage/TestBros"
     }
   },
   "sides": [

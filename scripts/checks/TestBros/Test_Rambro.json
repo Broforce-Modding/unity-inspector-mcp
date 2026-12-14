@@ -1,0 +1,10 @@
+{
+    "name": "Test_Rambro",
+    "characterPreset": "Rambro",
+    "special": {
+        "preset": "Rambro"
+    },
+    "melee": {
+        "preset": "KnifeMelee"
+    }
+}

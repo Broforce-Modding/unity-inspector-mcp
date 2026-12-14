@@ -1,0 +1,7 @@
+{
+    "name": "Test_LegacySpriteKey",
+    "characterPreset": "CherryBroling",
+    "beforeStart": {
+        "sprite": "placeholder_sprite.png"
+    }
+}

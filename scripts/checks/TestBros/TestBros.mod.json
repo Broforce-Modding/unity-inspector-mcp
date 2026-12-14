@@ -1,0 +1,9 @@
+{
+    "Name": "TestBros",
+    "Author": "Test",
+    "Version": "1.0.0",
+    "CustomBros": [
+        "Test_Rambro.json",
+        "Test_LegacySpriteKey.json"
+    ]
+}

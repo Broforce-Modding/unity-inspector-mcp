@@ -15,14 +15,14 @@ The set's checks fail whenever a launch logs an entry, its plays that cause erro
 - A change to the Unity Inspector Mod runs the set with `--build unity-inspector-mod=<rev>`, which needs the configured builder (`BROFORCE_BUILD_CMD`).
 - Add a new in-game script as a play in one of `scripts/checks/inspector-set-*.check.json`, keeping each check file's play order so every play starts where the play before it leaves the game.
 - Start a script run by hand in campaign 0 level 2 (`go_to_level {campaignIndex: 0, levelIndex: 1}`).
-- The table's Control Enemies Mod needs apply only to a script run by hand.
+- The table's Control Enemies Mod and test bros needs apply only to a script run by hand.
 - A step writing under the temp folder or the game's cache folder names its path per game process, and first removes every path of that name pattern whose game process is no longer running.
 - A test leaning on one store's behavior checks `build.store` with `game_state` before its run, or an `execute_code` step reading `Application.dataPath`.
 
 | script | needs |
 |---|---|
 | any play of an `inspector-set-*.check.json` | Utility Mod enabled with go to level on startup on, campaign 0 level 2 (`goToLevelOnStartup`, `campaignNum` 0, `levelNum` 1) |
-| `bros.json` | Swap Bros Mod with BroMaker enabled and `alwaysChosen` on; Cobro, Test_Rambro, Bronobi, R.J. Brocready and Test_LegacySpriteKey installed and unlocked; Control Enemies Mod disabled, or its spawn-as-enemy off |
+| `bros.json` | Swap Bros Mod with BroMaker enabled and `alwaysChosen` on; Cobro, Bronobi and R.J. Brocready installed and unlocked; the test bros of `scripts/checks/TestBros/` in the game's `BroMaker_Storage/`; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `game-states.json` | Swap Bros Mod; BroMakerLib; a current save slot holding a campaign that is not IronBro; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `player-states.json` | Swap Bros Mod; BroMakerLib; the second player slot empty; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `execute-code-shapes.json` | RocketLib; BroMakerLib with Cobro; Swap Bros Mod |
