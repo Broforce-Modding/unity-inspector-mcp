@@ -24,7 +24,7 @@ paths:
 
 ## Timeouts
 
-- Keep each `commandTimeout()` value (`lib/unity-client.js`) above the main-thread CPU time the mod can spend on its command: its CPU-time limits plus every frame it waits for, at no less than 1/30s a frame. A new mod command or a changed mod limit updates it.
+- Keep each `commandTimeout()` value (`lib/unity-client.js`) above the main-thread CPU time the mod can spend on its command: its CPU-time limits plus every frame it waits for, at no less than 1/30s a frame, a held run's span of game time counted in frames at its capture rate. A new mod command or a changed mod limit updates it.
 - Keep `NO_PROGRESS_MS` (`lib/unity-client.js`) at least the mod's `NoFrameLimitMs` plus one progress period.
 - Time out a command not sent with `wallDeadline` on silence only after `NO_PROGRESS_MS` with no byte from the game, re-arming on every data event on its socket, and judge a fired silence timer only after a `setImmediate`.
 - Pass the time left to a wait's own end as a command's `budgetMs`, and keep its `timeoutMs` the command's CPU allowance.

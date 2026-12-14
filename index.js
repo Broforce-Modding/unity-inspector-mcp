@@ -41,7 +41,7 @@ import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } f
 import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
-import { LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, sendDeclaredOnce } from './lib/script-include.js';
+import { LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, sendDeclaredOnce } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3713,11 +3713,12 @@ const levelSeedLeft = (teardown) => (
   `Run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`
 );
 
-function lateTeardown(what, { scripts = [], seeding = false, order = false, speed = null }) {
+function lateTeardown(what, { scripts = [], seeding = false, order = false, clock = false, speed = null }) {
   const undo = [
     scripts.length > 0 && `unload_script on a made-up name lists the scripts still loaded: unload any of ${scripts.join(', ')}`,
     seeding && `run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}`,
     order && `run execute_code with: ${OPAQUE_ORDER_LET_CODE}`,
+    clock && `run execute_code with: ${LEVEL_SEED_RUN_CLOCK_END}`,
     speed !== null && `set_game_speed ${speed} if the game stays frozen`,
   ].filter(Boolean);
   return `The ${what} was sent but not answered in time. The game runs it once its main thread is free, unless the main thread stays stuck for 60s before then `
@@ -3741,6 +3742,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
   const runs = [...activeTestScripts];
   const seededRuns = runs.filter((run) => run.levelSeed);
   const heldRuns = runs.filter((run) => run.heldOrder);
+  const clockRuns = runs.filter((run) => run.runClock);
   const unloads = [...new Set(runs.flatMap((run) => [...run.scripts]))].reverse();
   const claims = [...new Set(runs.flatMap((run) => [...run.claims]))];
   for (const run of runs) run.stopping = true;
@@ -3755,7 +3757,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
   if (sweep) sweep.stopping = true;
   const sweepTeardown = sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep);
   const sweepRemovals = sweepTeardown && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed);
-  const runTeardown = unloads.length > 0 || claims.length > 0 || seededRuns.length > 0 || heldRuns.length > 0;
+  const runTeardown = unloads.length > 0 || claims.length > 0 || seededRuns.length > 0 || heldRuns.length > 0 || clockRuns.length > 0;
   if (sweepTeardown || runTeardown) {
     const speed = sweep?.restoreSpeed > 0 ? sweep.restoreSpeed : 1;
     const fates = new Map();
@@ -3794,6 +3796,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
           ...unloads.map(unloadStatement),
           ...claims.map((token) => guarded('"the recording\'s claim"', releaseStatements(token))),
           ...(heldRuns.length > 0 ? [guarded('"the order gate"', OPAQUE_ORDER_LET_CODE)] : []),
+          ...(clockRuns.length > 0 ? [guarded('"the held real clock"', LEVEL_SEED_RUN_CLOCK_END)] : []),
           ...(seededRuns.length > 0 ? [guarded('"the level seeding"', LEVEL_SEED_UNHOOK_CODE)] : []),
         ]);
       }
@@ -3833,12 +3836,12 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
     if (runTeardown) {
       const { fate, left } = outcome('run');
       if (fate === 'sent') {
-        console.error(lateTeardown(`teardown of test script ${runNames}`, { scripts: unloads, seeding: seededRuns.length > 0, order: heldRuns.length > 0 }));
+        console.error(lateTeardown(`teardown of test script ${runNames}`, { scripts: unloads, seeding: seededRuns.length > 0, order: heldRuns.length > 0, clock: clockRuns.length > 0 }));
       } else {
         if (seededRuns.length > 0 && (fate !== 'answered' || left.includes('the level seeding'))) {
           console.error(levelSeedLeft(`teardown of test script ${seededRuns.map((run) => run.script).join(', ')}`));
         }
-        if (left !== '' && (unloads.length > 0 || claims.length > 0 || heldRuns.length > 0)) {
+        if (left !== '' && (unloads.length > 0 || claims.length > 0 || heldRuns.length > 0 || clockRuns.length > 0)) {
           console.error(
             `The teardown of test script ${runNames} did not take all of the run out of the game: ${left}.` +
             (unloads.length > 0 ? ` Unload whichever of ${unloads.join(', ')} unload_script still lists.` : '')
@@ -4336,7 +4339,7 @@ async function callTool(request, signal) {
         if (!script) {
           throw new Error("Script name or path is required");
         }
-        const running = { script, levelSeed: false, heldOrder: false, scripts: new Set(), claims: new Set(), stopping: false };
+        const running = { script, levelSeed: false, heldOrder: false, runClock: false, scripts: new Set(), claims: new Set(), stopping: false };
         const config = activeConfig();
         activeTestScripts.add(running);
         holdStandby();

@@ -1,10 +1,11 @@
 // #name Clip Recorder
-// #description Record one input plan as raw RGB24 frames of a box around a player's bro, or of the whole screen, under a held 30 fps capture clock, for run_test_script's clip, with PNG stills of the scene and the plain backdrop, of a box or the whole screen, at a frame or from a press. Writes frames.rgb, the frames.tsv sidecar with any declared columns, events.tsv for declared events, the stills and a done, error or unloaded sentinel into outDir.
+// #description Record one input plan as raw RGB24 frames of a box around a player's bro, or of the whole screen, under a held capture clock at the run's frame rate, for run_test_script's clip, with PNG stills of the scene and the plain backdrop, of a box or the whole screen, at a frame or from a press. Writes frames.rgb, the frames.tsv sidecar with any declared columns, events.tsv for declared events, the stills and a done, error or unloaded sentinel into outDir.
 // #tags video, clip, capture, testing
 // #args outDir: Directory the game writes the frames, the sidecar and the sentinel into (created if missing)
 // #args plan: The simulate_input arguments of the plan to record, as JSON
 // #args player: Player index whose character the box follows (default 0)
-// #args frames: Frames to record, at 30 a second
+// #args frames: Frames to record, at rate a second
+// #args rate: Frames a second the recording holds the capture clock at, 1 to 512 (default 30)
 // #args width: Width of the box in whole world units, and of each frame in pixels; with screen, the screen's width
 // #args height: Height of the box in whole world units, and of each frame in pixels; with screen, the screen's height
 // #args screen: "true" records each frame as the whole screen at the game's own resolution, HUD included, in place of the box (default false)
@@ -32,7 +33,6 @@ public class ClipRecorder : MonoBehaviour
     // The server renames the class per run, so neither name may contain it
     private const string HarmonyId = "unity-inspector-mcp.clip-recorder";
     private const string ResidentSlot = "UnityInspector.Recorder.Resident";
-    private const int Rate = 30;
     private const int Seed = 30;
     private const string FramesFile = "frames.rgb";
     private const string SidecarFile = "frames.tsv";
@@ -89,6 +89,7 @@ public class ClipRecorder : MonoBehaviour
 
     private string outDir;
     private PlanRunner runner;
+    private int rate;
     private int player;
     private int total;
     private int width;
@@ -232,7 +233,9 @@ public class ClipRecorder : MonoBehaviour
                 if (File.Exists(file)) File.Delete(file);
             }
 
-            armed = PlanRunner.Arm(ScriptContext.GetArg("plan", "{}"));
+            int rate = ParseInt(ScriptContext.GetArg("rate", "30"), 0);
+            if (rate < 1 || rate > 512) throw new Exception("rate must be a whole number of frames a second from 1 to 512");
+            armed = PlanRunner.Arm(ScriptContext.GetArg("plan", "{}"), rate);
             int player = ParseInt(ScriptContext.GetArg("player", "0"), 0);
             int total = ParseInt(ScriptContext.GetArg("frames", "0"), 0);
             int width = ParseInt(ScriptContext.GetArg("width", "0"), 0);
@@ -258,6 +261,7 @@ public class ClipRecorder : MonoBehaviour
             created = instance;
             instance.outDir = outDir;
             instance.runner = armed;
+            instance.rate = rate;
             instance.player = player;
             instance.total = total;
             instance.width = width;
@@ -474,8 +478,8 @@ public class ClipRecorder : MonoBehaviour
             }
             if (BrostbusterRandom != null) savedBrostbusterRandom = BrostbusterRandom.GetValue(null);
             clockHeld = true;
-            Time.captureFramerate = Rate;
-            Application.targetFrameRate = Rate;
+            Time.captureFramerate = rate;
+            Application.targetFrameRate = rate;
             QualitySettings.vSyncCount = 0;
             UnityEngine.Random.InitState(Seed + 1);
             backgroundState = UnityEngine.Random.state;
@@ -663,7 +667,7 @@ public class ClipRecorder : MonoBehaviour
                     PhaseClock.Start(Time.frameCount + 1);
                     LevelSeed.GateAudio(LevelSeed.RecorderAudio, true, () => PhaseClock.now, PhaseClock.From);
                     if (Time.timeScale <= 0f) Log("Left the fixed step where the game had it: the game is paused");
-                    else savedFixedDeltaTime = LevelSeed.AlignFixedStep(Time.timeScale / Rate, LevelSeed.RecorderAlign);
+                    else savedFixedDeltaTime = LevelSeed.AlignFixedStep(Time.timeScale / rate, LevelSeed.RecorderAlign);
                     if (screen && !backdropOn || stills.Any(still => still.WholeScreen))
                     {
                         tieMove = MoveTies;
@@ -710,11 +714,12 @@ public class ClipRecorder : MonoBehaviour
             if (Time.frameCount == PhaseClock.From && savedFixedDeltaTime > 0f)
             {
                 float lag = Time.timeSinceLevelLoad - fixedLevelTime;
+                float trail = LevelSeed.FixedTrail(Time.timeScale / rate, savedFixedDeltaTime);
                 double[] align = AppDomain.CurrentDomain.GetData(LevelSeed.AlignSlot) as double[];
-                if (!((align == null || align[0] == 0) && fixedFrame == Time.frameCount && Mathf.Abs(lag - savedFixedDeltaTime * LevelSeed.FixedLag) < 1e-4f))
+                if (!((align == null || align[0] == 0) && fixedFrame == Time.frameCount && Mathf.Abs(lag - trail) < 1e-4f))
                 {
                     LevelSeed.DropAlignment(LevelSeed.RecorderAlign);
-                    Log("The fixed step trails the plan's first frame by " + Number(lag * 1000f) + " ms, not " + Number(savedFixedDeltaTime * LevelSeed.FixedLag * 1000f) + " ms: takes may run fixed steps and Invoke calls on different frames");
+                    Log("The fixed step trails the plan's first frame by " + Number(lag * 1000f) + " ms, not " + Number(trail * 1000f) + " ms: takes may run fixed steps and Invoke calls on different frames");
                 }
             }
             if (PhaseClock.On)
@@ -834,7 +839,7 @@ public class ClipRecorder : MonoBehaviour
 
             if (PhaseClock.On)
             {
-                PhaseClock.now += (double)Time.timeScale / Rate;
+                PhaseClock.now += (double)Time.timeScale / rate;
                 SeedPlanFrame(Time.frameCount + 1 - PhaseClock.From);
             }
 
@@ -1207,7 +1212,7 @@ public class ClipRecorder : MonoBehaviour
         LevelSeed.DropAlignment(LevelSeed.RecorderAlign);
         if (!clockHeld) return;
         clockHeld = false;
-        if (Time.captureFramerate == Rate) Time.captureFramerate = savedCaptureFramerate;
+        if (Time.captureFramerate == rate) Time.captureFramerate = savedCaptureFramerate;
         Application.targetFrameRate = savedTargetFrameRate;
         QualitySettings.vSyncCount = savedVSyncCount;
         UnityEngine.Random.state = savedRandomState;

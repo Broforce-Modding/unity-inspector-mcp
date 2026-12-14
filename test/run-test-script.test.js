@@ -13,8 +13,12 @@ let answer = (request, socket) => reply(socket, request.id, { success: true });
 const requests = [];
 const stub = await startStubServer((request, socket) => {
   requests.push(request);
-  if (request.method === 'execute_code' && request.params?.code === LEVEL_SEED_SLICE_CODE && !answer.ownsSlices) {
+  if (request.method === 'execute_code' && (request.params?.code === LEVEL_SEED_SLICE_CODE || isRunClockHold(request.params?.code)) && !answer.ownsSlices) {
     reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+    return;
+  }
+  if (request.method === 'execute_code' && request.params?.code === LEVEL_SEED_RUN_CLOCK_END_CODE && !answer.ownsSlices) {
+    reply(socket, request.id, { success: true, resultSet: true, result: 30 });
     return;
   }
   answer(request, socket);
@@ -30,9 +34,9 @@ const {
 const { REPLY_MAX_CHARS, RESULTS_SESSION_IDLE_MS, TEST_RESULTS_KEEP, compactReply, replyText } = await import('../lib/reply-bound.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
 const {
-  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
+  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_RUN_CLOCK_END_CODE, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
 } = await import('../lib/script-include.js');
-const { isLevelSeedHold, isOrderHold } = await import('./support/declared.js');
+const { isLevelSeedHold, isOrderHold, isRunClockHold } = await import('./support/declared.js');
 
 const { setProcReader } = await import('../lib/game-process.js');
 const { sessionFolder } = await import('../lib/instance.js');
@@ -581,7 +585,7 @@ test('a hold that fails runs no step, then runs the cleanup and removes the hook
 // The mod runs one command at a time on its main thread, whichever connection sent it; a closed connection's execute_code runs only with runToEnd
 // Lockstep ends once its owner's connection closes, and a busy command holds the main thread for its ms
 function modeledMod({ busy = () => 0 } = {}) {
-  const mod = { scripts: new Set(), held: false, seeded: false, gate: false, owner: null, unloadedBy: [], ran: [] };
+  const mod = { scripts: new Set(), held: false, seeded: false, gate: false, clock: false, owner: null, unloadedBy: [], ran: [] };
   let mainThread = Promise.resolve();
   const watched = new Set();
   const closed = new Set();
@@ -601,7 +605,13 @@ function modeledMod({ busy = () => 0 } = {}) {
     }
     if (method !== 'execute_code') return { success: true };
     const { code } = params;
-    if (code === LEVEL_SEED_SLICE_CODE) return { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) };
+    if (isRunClockHold(code)) mod.clock = true;
+    if (code === LEVEL_SEED_SLICE_CODE || isRunClockHold(code)) return { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) };
+    if (code.includes(LEVEL_SEED_RUN_CLOCK_END)) mod.clock = false;
+    if (code === LEVEL_SEED_RUN_CLOCK_END_CODE) {
+      mod.clock = false;
+      return { success: true, resultSet: true, result: 30 };
+    }
     if (isLevelSeedHold(code)) mod.held = true;
     if (code.includes('LevelSeed.Set(')) mod.seeded = true;
     if (isOrderHold(code)) mod.gate = true;
@@ -632,11 +642,11 @@ function modeledMod({ busy = () => 0 } = {}) {
     });
   };
   mod.answer.ownsSlices = true;
-  mod.state = () => ({ scripts: [...mod.scripts], held: mod.held, seeded: mod.seeded, gate: mod.gate });
+  mod.state = () => ({ scripts: [...mod.scripts], held: mod.held, seeded: mod.seeded, gate: mod.gate, clock: mod.clock });
   return mod;
 }
 
-const CLEAN = { scripts: [], held: false, seeded: false, gate: false };
+const CLEAN = { scripts: [], held: false, seeded: false, gate: false, clock: false };
 
 async function stopMidRun(t, mod, script, { at, warns = false }) {
   startRecording();
@@ -722,7 +732,7 @@ test('a run teardown the game has not answered within the budget says it was sen
   assert.deepEqual(logged.filter((line) => /teardown of test script/.test(line)), [
     `The teardown of test script ${scriptPath} was sent but not answered in time. The game runs it once its main thread is free, unless the main thread stays stuck for 60s before then or the code runs past the CPU time the mod allows it; `
     + `then unload_script on a made-up name lists the scripts still loaded: unload any of watch-field; run execute_code with: ${LEVEL_SEED_UNHOOK_CODE}; `
-    + `run execute_code with: ${OPAQUE_ORDER_LET_CODE}.`,
+    + `run execute_code with: ${OPAQUE_ORDER_LET_CODE}; run execute_code with: ${LEVEL_SEED_RUN_CLOCK_END}.`,
   ]);
   await until(() => JSON.stringify(mod.state()) === JSON.stringify(CLEAN), t);
 });
@@ -795,7 +805,8 @@ test('a run naming LevelSeed sends nothing to a game that died under it, and say
 
 const orderLine = (r) => (r.method === 'lockstep' ? r.params.action
   : r.method !== 'execute_code' ? r.method
-    : isOrderHold(r.params.code) ? 'order on' : r.params.code === OPAQUE_ORDER_LET_CODE ? 'order off' : 'execute_code');
+    : isOrderHold(r.params.code) ? 'order on' : r.params.code === OPAQUE_ORDER_LET_CODE ? 'order off'
+      : isRunClockHold(r.params.code) ? 'clock on' : r.params.code === LEVEL_SEED_RUN_CLOCK_END_CODE ? 'clock off' : 'execute_code');
 
 test('a held run that takes a screenshot ranks its frames from before its first step until just before lockstep ends, whether its steps passed or failed; an unheld run never does', async (t) => {
   assert.ok(opaqueOrderHold().full.startsWith(classSource('OpaqueOrder')) && opaqueOrderHold().full.endsWith('\nOpaqueOrder.Hold(true);'));
@@ -809,7 +820,7 @@ test('a held run that takes a screenshot ranks its frames from before its first 
       cleanup: [{ command: 'list_campaigns' }],
     }), client, { isRunning: async () => true });
     assert.equal(run.passed, !failing, JSON.stringify(run));
-    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', ...(failing ? [] : ['take_screenshot']), 'order off', 'end', 'list_campaigns']);
+    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'clock on', 'ping', ...(failing ? [] : ['take_screenshot']), 'clock off', 'order off', 'end', 'list_campaigns']);
     assert.equal(run.heldOrder, undefined);
   }
 
@@ -833,7 +844,7 @@ test('a held until step keeps trying to its timeout\'s frames however long the g
   assert.equal(run.passed, true, JSON.stringify(run));
   assert.equal(run.results[0].attempts, 4);
   const lines = requests.map(orderLine);
-  assert.deepEqual(lines.filter((line, i) => line !== 'advance' || lines[i - 1] !== 'advance'), ['begin', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'end']);
+  assert.deepEqual(lines.filter((line, i) => line !== 'advance' || lines[i - 1] !== 'advance'), ['begin', 'clock on', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'advance', 'game_state', 'clock off', 'end']);
   assert.equal(requests.filter((r) => r.params?.action === 'advance').reduce((sum, r) => sum + r.params.frames, 0), 45, 'each interval advanced its 15 frames');
 });
 
@@ -841,12 +852,12 @@ test('a held run whose steps take no image sends no order gate commands, a scree
   startRecording();
   const plain = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'game_state' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
   assert.equal(plain.passed, true, JSON.stringify(plain));
-  assert.deepEqual(requests.map(orderLine), ['begin', 'ping', 'game_state', 'end', 'list_campaigns']);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'clock on', 'ping', 'game_state', 'clock off', 'end', 'list_campaigns']);
 
   startRecording();
   const cleaning = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }], cleanup: [{ command: 'take_screenshot' }] }), client, { isRunning: async () => true });
   assert.equal(cleaning.passed, true, JSON.stringify(cleaning));
-  assert.deepEqual(requests.map(orderLine), ['begin', 'ping', 'end', 'take_screenshot']);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'clock on', 'ping', 'clock off', 'end', 'take_screenshot']);
 });
 
 test('a held run whose order gate does not open runs no step, then closes the gate and ends lockstep before its cleanup', async (t) => {
@@ -881,7 +892,7 @@ test('a canceled held run closes the order gate before lockstep ends', { timeout
   const run = await running;
   release?.();
   assert.match(run.canceled, /The run was canceled/);
-  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', 'order off', 'end', 'list_campaigns']);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'clock on', 'ping', 'clock off', 'order off', 'end', 'list_campaigns']);
 });
 
 test('a held run sends nothing to a game that died under it, and says when the order gate did not close', async (t) => {
@@ -893,7 +904,7 @@ test('a held run sends nothing to a game that died under it, and says when the o
   t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
   let run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'go_to_level', params: { levelIndex: 0 } }, { command: 'take_screenshot' }] }), client, { isRunning: async () => false });
   assert.match(run.results[0].error, /game likely crashed/);
-  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'go_to_level']);
+  assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'clock on', 'go_to_level']);
   assert.equal(run.heldOrder, undefined);
 
   for (const refuse of [
@@ -906,10 +917,33 @@ test('a held run sends nothing to a game that died under it, and says when the o
       reply(socket, request.id, { success: true });
     };
     run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'take_screenshot' }] }), client, { isRunning: async () => true });
-    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'ping', 'take_screenshot', 'order off', 'end'], 'lockstep still ends');
+    assert.deepEqual(requests.map(orderLine), ['begin', 'order on', 'clock on', 'ping', 'take_screenshot', 'clock off', 'order off', 'end'], 'lockstep still ends');
     assert.match(run.heldOrder, /^not let go: (CS0103: resident not found|Main thread timeout)$/);
     assert.equal(run.passed, true, 'the steps\' verdict stands');
   }
+});
+
+test('a held run holds its real clock from before its first step and lets it go before lockstep ends; an unheld run holds none', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = (request, socket) => {
+    const code = request.params?.code;
+    if (isRunClockHold(code)) return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+    if (code === LEVEL_SEED_RUN_CLOCK_END_CODE) return reply(socket, request.id, { success: true, resultSet: true, result: 30 });
+    reply(socket, request.id, { success: true, frame: 1 });
+  };
+  answer.ownsSlices = true;
+
+  startRecording();
+  let run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(run.passed, true, JSON.stringify(run));
+  assert.deepEqual(requests.map(orderLine), ['begin', 'clock on', 'ping', 'clock off', 'end', 'list_campaigns']);
+  assert.match(requests.find((r) => isRunClockHold(r.params?.code)).params.code, /return LevelSeed\.HoldRunClock\(30, \d+\);$/);
+  assert.deepEqual(run.frameRate, { fps: 30, held: true });
+
+  startRecording();
+  run = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }] }), client, { isRunning: async () => true });
+  assert.deepEqual(requests.map(orderLine), ['ping'], 'an unheld run holds no clock');
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {

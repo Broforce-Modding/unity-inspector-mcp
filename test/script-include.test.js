@@ -284,7 +284,7 @@ test('LevelSeed\'s level clock is the per-frame sum of deltaTime since the last 
   const pool = readFileSync(new URL('../lib/fresh-pool.cs', import.meta.url), 'utf-8');
   assert.match(pool, /setAside = AppDomain\.CurrentDomain\.GetData\(LevelSeed\.SetAsideSlot\) as Dictionary<Effects\.EffectPool, List<Effects\.IPoolableEffect>>;\n\s*if \(setAside == null\) AppDomain\.CurrentDomain\.SetData\(LevelSeed\.SetAsideSlot, setAside = /,
     'every copy of FreshPool sets banks aside in the one slot the level seed empties');
-  assert.match(awake, /\{\n\s*windowFrame = -1;\n\s*if \(!active\)\n\s*\{\n\s*if \(!switchOffPending\) return;\n\s*switchOffPending = false;\n\s*switched = false;\n\s*ResetStamps\(\);\n\s*return;\n\s*\}\n\s*levelClock = 0\.0;\n\s*levelClockFrame = Time\.frameCount;\n\s*levelClockMark = double\.NaN;\n\s*if \(clockHost == null\)\n\s*\{\n\s*clockHost = new GameObject\(ClockHostName\);\n\s*UnityEngine\.Object\.DontDestroyOnLoad\(clockHost\);\n\s*clockHost\.AddComponent<ClockTick>\(\);\n\s*\}\n\s*if \(Time\.captureFramerate > 0\)\n\s*\{[^}]*\}\n\s*switched = true;\n\s*ResetStamps\(\);\n/,
+  assert.match(awake, /\{\n\s*windowFrame = -1;\n\s*if \(!active\)\n\s*\{\n\s*if \(!switchOffPending\) return;\n\s*switchOffPending = false;\n\s*switched = false;\n\s*ResetStamps\(\);\n\s*return;\n\s*\}\n\s*levelClock = 0\.0;\n\s*levelClockFrame = Time\.frameCount;\n\s*levelClockMark = double\.NaN;\n\s*if \(clockHost == null\)\n\s*\{\n\s*clockHost = new GameObject\(ClockHostName\);\n\s*UnityEngine\.Object\.DontDestroyOnLoad\(clockHost\);\n\s*clockHost\.AddComponent<ClockTick>\(\);\n\s*\}\n\s*if \(Time\.captureFramerate > 0\)\n\s*\{[^}]*\{[^}]*\}[^}]*\}\n\s*switched = true;\n\s*ResetStamps\(\);\n/,
     'off the gate, only the first load after a run does anything: it puts the moved methods back on Time.time and resets the stored times they left');
   assert.match(body('private static float LevelClockTime()'), /\{\n\s*if \(!switched\) return Time\.time;\n\s*double seconds = LevelSeconds\(\);\n/,
     'the moved methods read Time.time until a seeded load switches them, and stay on the level clock until the load after the run');
@@ -430,10 +430,10 @@ test('LevelSeed\'s held audio keeps one frame-anchored state per source in the s
   assert.match(seed, /GateAudio\(SeededAudio, true\);/, 'Set hands the audio state no clock: the model counts frames');
   assert.match(seedBody(seed, 'public static void GateAudio('), /if \(state == null \|\| state\.Length != AudioFields\) return;\n\s*bool\[\] gates = \(bool\[\]\)state\[1\];\n\s*if \(by == SeededAudio\)\n\s*\{\n[^]*\n\s*else if \(now != null\)\n\s*\{\n\s*state\[4\] = now;\n\s*state\[5\] = from;\n[^]*\(\(Dictionary<AudioSource, object\[\]>\)state\[2\]\)\.Clear\(\);/,
     'the recorder gate going on is a hold start');
-  assert.match(seedBody(seed, 'private static void SeededLevelAwake()'), /windowFrame = Time\.frameCount;\n\s*object\[\] audio = AppDomain\.CurrentDomain\.GetData\(AudioSlot\) as object\[\];\n\s*if \(audio != null && audio\.Length == AudioFields\) \(\(Dictionary<AudioSource, object\[\]>\)audio\[2\]\)\.Clear\(\);/,
+  assert.match(seedBody(seed, 'private static void SeededLevelAwake()'), /windowFrame = Time\.frameCount;\n\s*object\[\] audio = AppDomain\.CurrentDomain\.GetData\(AudioSlot\) as object\[\];\n\s*if \(audio != null && audio\.Length == AudioFields\)\n\s*\{\n\s*\(\(Dictionary<AudioSource, object\[\]>\)audio\[2\]\)\.Clear\(\);/,
     'a window opening is a hold start');
-  assert.match(seed, /installed\.Length == AudioFields \? installed\n\s*: new object\[\] \{ null, new bool\[2\], new Dictionary<AudioSource, object\[\]>\(\), null, null, 0, new double\[2\], null, null, new\[\] \{ double\.NaN, double\.NaN \} \};/);
-  assert.match(seed, /private const int AudioFields = 10;/, 'a state of another shape, an older copy\'s, is never read');
+  assert.match(seed, /installed\.Length == AudioFields \? installed\n\s*: new object\[\] \{ null, new bool\[2\], new Dictionary<AudioSource, object\[\]>\(\), null, null, 0, new double\[2\], null, null, new\[\] \{ double\.NaN, double\.NaN \}, new int\[2\], new\[\] \{ 0, 0, 0, 0, 0, double\.NaN \} \};/);
+  assert.match(seed, /private const int AudioFields = 12;/, 'a state of another shape, an older copy\'s, is never read');
   assert.doesNotMatch(seed, /AudioTimeReaders|SourceTime|SourcePlayed|ToSourceClock|PlaySoundEffectAt", /, 'the walk finds every reader, and the play sites stamp the sources');
 });
 
@@ -498,7 +498,7 @@ test('the held window opens at a gated Map.Awake under a capture rate, closes at
   assert.match(awake, /clockHost\.AddComponent<ClockTick>\(\);\n\s*\}\n\s*if \(Time\.captureFramerate > 0\)\n\s*\{\n\s*windowFrame = Time\.frameCount;/, 'only a gated load under a capture rate opens it, with the level clock');
   const window = seedBody(seed, 'private static int HeldWindow()');
   assert.match(window, /if \(windowFrame < 0 \|\| Time\.captureFramerate > 0\) return windowFrame;/);
-  assert.match(window, /double held = LevelClockOrigin \+ \(Time\.frameCount - windowFrame\) \* RealStep;\n\s*if \(state != null && state\.Length == AudioFields\) CarryRealClock\(state, held, held\);\n\s*windowFrame = -1;/,
+  assert.match(window, /if \(state != null && state\.Length == AudioFields\)\n\s*\{\n\s*double held = LevelClockOrigin \+ HeldSeconds\(Time\.frameCount - windowFrame, \(\(int\[\]\)state\[10\]\)\[0\]\);\n\s*CarryRealClock\(state, held, held\);\n\s*\}\n\s*windowFrame = -1;/,
     'the first frame with no capture rate closes it, carrying its real clock on');
   assert.match(seed, /private void LateUpdate\(\)\n\s*\{\n\s*LevelSeconds\(\);\n\s*HeldWindow\(\);/, 'the clock host checks it every frame, read or not');
   assert.match(seedBody(seed, 'public static void GateAudio('), /if \(by == SeededAudio\)\n\s*\{\n\s*if \(on\)\n\s*\{\n\s*state\[7\] = \(Func<int>\)HeldWindow;\n\s*state\[8\] = \(Func<float>\)LevelClockTime;/,
@@ -506,16 +506,13 @@ test('the held window opens at a gated Map.Awake under a capture rate, closes at
   assert.match(seed, /GateAudio\(SeededAudio, true\);/);
 });
 
-test('each held read takes its clock by kind: the recorder, then the window, then Time.time for a phase; the window, then the recorder, then carried real time for a real read', () => {
+test('each held phase read takes the recorder, then the window, then Time.time, and each real read goes through RealClock', () => {
   const seed = classSource('LevelSeed');
   assert.match(seedBody(seed, 'private static float HeldPhaseTime()'),
     /if \(audioGates\[RecorderAudio\] && Time\.frameCount >= \(int\)audioState\[5\]\) return \(float\)\(\(Func<double>\)audioState\[4\]\)\(\);\n\s*return HeldWindowFrame\(audioState\) >= 0 \? \(\(Func<float>\)audioState\[8\]\)\(\) : Time\.time;$/);
-  assert.match(seedBody(seed, 'private static float HeldReal('),
-    /if \(window >= 0\) return \(float\)\(LevelClockOrigin \+ \(frame - window\) \* RealStep\);\n\s*if \(audioGates\[RecorderAudio\] && frame >= \(int\)audioState\[5\]\) return \(float\)\(\(\(double\[\]\)audioState\[6\]\)\[kind\] \+ \(frame - \(int\)audioState\[5\]\) \* RealStep\);\n\s*double carried = \(\(double\[\]\)audioState\[9\]\)\[kind\];\n\s*return double\.IsNaN\(carried\) \? raw : \(float\)\(raw \+ carried\);$/);
+  assert.match(seedBody(seed, 'private static float HeldReal('), /return \(float\)RealClock\(audioState, kind, raw\);$/);
   assert.match(seedBody(seed, 'private static float HeldRealtime()'), /return HeldReal\(0, Time\.realtimeSinceStartup\);$/);
   assert.match(seedBody(seed, 'private static float HeldUnscaledTime()'), /return HeldReal\(1, Time\.unscaledTime\);$/);
-  assert.match(seedBody(seed, 'private static float HeldUnscaledDelta()'),
-    /return AudioHeld\(\) \? \(float\)RealStep : Time\.unscaledDeltaTime;$/);
   assert.match(seedBody(seed, 'private static bool AudioHeld()'), /return HeldWindowFrame\(audioState\) >= 0 \|\| audioGates\[RecorderAudio\] && Time\.frameCount >= \(int\)audioState\[5\];$/);
   assert.match(seed, /private static readonly string\[\] HeldRealClocks = \{ "HeldRealtime", "HeldUnscaledTime", "HeldUnscaledDelta" \};/);
   assert.match(seed, /AccessTools\.PropertyGetter\(typeof\(Time\), "realtimeSinceStartup"\), AccessTools\.PropertyGetter\(typeof\(Time\), "unscaledTime"\), AccessTools\.PropertyGetter\(typeof\(Time\), "unscaledDeltaTime"\),/,
@@ -529,7 +526,7 @@ test('a real clock that ends carries real time on from its last value until the 
   const seed = classSource('LevelSeed');
   assert.match(seedBody(seed, 'private static void CarryRealClock('), /carried\[0\] = real - Time\.realtimeSinceStartup;\n\s*carried\[1\] = unscaled - Time\.unscaledTime;$/);
   assert.match(seedBody(seed, 'public static void GateAudio('),
-    /else if \(!on && gates\[RecorderAudio\] && Time\.frameCount >= \(int\)state\[5\] && HeldWindowFrame\(state\) < 0\)\n\s*\{\n\s*double\[\] bases = \(double\[\]\)state\[6\];\n\s*double held = \(Time\.frameCount - \(int\)state\[5\]\) \* RealStep;\n\s*CarryRealClock\(state, bases\[0\] \+ held, bases\[1\] \+ held\);/,
+    /else if \(!on && gates\[RecorderAudio\] && Time\.frameCount >= \(int\)state\[5\] && HeldWindowFrame\(state\) < 0\)\n\s*\{\n\s*double\[\] bases = \(double\[\]\)state\[6\];\n\s*double held = HeldSeconds\(Time\.frameCount - \(int\)state\[5\], \(\(int\[\]\)state\[10\]\)\[1\]\);\n\s*CarryRealClock\(state, bases\[0\] \+ held, bases\[1\] \+ held\);/,
     'a record\'s gate going off carries its clock only when it was the one in force');
   assert.match(seedBody(seed, 'private static void HeldLevelAwake()'), /carried\[0\] = carried\[1\] = double\.NaN;$/);
   const audio = seed.slice(seed.indexOf('public static bool PatchAudio('), seed.indexOf('public static void GateAudio('));
@@ -546,7 +543,7 @@ test('one aligner moves the fixed step at a time: the window arms it, the clock 
   assert.match(seed, /private void FixedUpdate\(\)\n\s*\{\n\s*FixedAlignStep\(\);/);
   const align = seedBody(seed, 'public static float AlignFixedStep(');
   assert.match(align, /float step = cell\[0\] != 0 \? \(float\)cell\[3\] : Time\.fixedDeltaTime;/, 'one starting during another takes the game\'s step from the cell');
-  assert.match(align, /Time\.fixedDeltaTime = \(Time\.time - Time\.fixedTime \+ frame - step \* FixedLag\) \/ 2f;\n\s*return step;$/);
+  assert.match(align, /float trail = FixedTrail\(frame, step\);\n[^]*cell\[2\] = Time\.timeSinceLevelLoad \+ frame - trail;\n[^]*Time\.fixedDeltaTime = \(Time\.time - Time\.fixedTime \+ frame - trail\) \/ 2f;\n\s*return step;$/);
   const fixed = seedBody(seed, 'public static void FixedAlignStep()');
   assert.match(fixed, /if \(cell\[0\] <= 0 \|\| cell\[4\] == Time\.fixedTime\) return;\n\s*cell\[4\] = Time\.fixedTime;/, 'two hosts in one fixed step move it once');
   assert.match(fixed, /float rest = \(float\)cell\[2\] - Time\.timeSinceLevelLoad;\n\s*if \(rest > 1e-4f\) Time\.fixedDeltaTime = rest;/);
@@ -555,9 +552,9 @@ test('one aligner moves the fixed step at a time: the window arms it, the clock 
   assert.match(seed, /AppDomain\.CurrentDomain\.SetData\(AlignSlot, alignCell = new double\[6\]\);/, 'every copy shares one cell');
   const recorder = readFileSync(new URL('../lib/clip-recorder.cs', import.meta.url), 'utf-8');
   assert.doesNotMatch(recorder, /alignStage|alignTo|FixedLag = /, 'the recorder keeps no aligner of its own');
-  assert.match(recorder, /else savedFixedDeltaTime = LevelSeed\.AlignFixedStep\(Time\.timeScale \/ Rate, LevelSeed\.RecorderAlign\);/, 'a record still aligns at its frame 0');
+  assert.match(recorder, /else savedFixedDeltaTime = LevelSeed\.AlignFixedStep\(Time\.timeScale \/ rate, LevelSeed\.RecorderAlign\);/, 'a record still aligns at its frame 0');
   assert.match(recorder, /private void FixedUpdate\(\)\n\s*\{\n\s*LevelSeed\.FixedAlignStep\(\);\n\s*fixedLevelTime = Time\.timeSinceLevelLoad;/);
-  assert.match(recorder, /double\[\] align = AppDomain\.CurrentDomain\.GetData\(LevelSeed\.AlignSlot\) as double\[\];\n\s*if \(!\(\(align == null \|\| align\[0\] == 0\) && fixedFrame == Time\.frameCount && Mathf\.Abs\(lag - savedFixedDeltaTime \* LevelSeed\.FixedLag\) < 1e-4f\)\)\n\s*\{\n\s*LevelSeed\.DropAlignment\(LevelSeed\.RecorderAlign\);/);
+  assert.match(recorder, /double\[\] align = AppDomain\.CurrentDomain\.GetData\(LevelSeed\.AlignSlot\) as double\[\];\n\s*if \(!\(\(align == null \|\| align\[0\] == 0\) && fixedFrame == Time\.frameCount && Mathf\.Abs\(lag - trail\) < 1e-4f\)\)\n\s*\{\n\s*LevelSeed\.DropAlignment\(LevelSeed\.RecorderAlign\);/);
   const restore = recorder.slice(recorder.indexOf('private void RestoreClockAndRandom()'));
   assert.ok(restore.indexOf('LevelSeed.DropAlignment(LevelSeed.RecorderAlign);') < restore.indexOf('if (!clockHeld) return;'));
 });

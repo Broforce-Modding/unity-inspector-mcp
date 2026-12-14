@@ -146,7 +146,7 @@
     private static Dictionary<System.Reflection.MethodInfo, System.Reflection.MethodInfo> heldCalls;
     private static readonly Dictionary<int, bool> heldPrefabs = new Dictionary<int, bool>();
     private static readonly List<string> audioProblems = new List<string>();
-    private const int AudioFields = 10;
+    private const int AudioFields = 12;
     public const string AlignSlot = "UnityInspector.FixedStep.Align";
     public const int RecorderAlign = 1;
     public const int WindowAlign = 2;
@@ -1909,7 +1909,7 @@
         if (takeOver)
         {
             object[] state = installed != null && installed.Length == AudioFields ? installed
-                : new object[] { null, new bool[2], new Dictionary<AudioSource, object[]>(), null, null, 0, new double[2], null, null, new[] { double.NaN, double.NaN } };
+                : new object[] { null, new bool[2], new Dictionary<AudioSource, object[]>(), null, null, 0, new double[2], null, null, new[] { double.NaN, double.NaN }, new int[2], new[] { 0, 0, 0, 0, 0, double.NaN } };
             if (installed != null || installing != null)
             {
                 foreach (System.Reflection.MethodBase original in audio.GetPatchedMethods().ToList()) audio.Unpatch(original, HarmonyPatchType.All, AudioId);
@@ -2029,12 +2029,15 @@
             state[4] = now;
             state[5] = from;
             state[6] = new[] { System.Math.Ceiling(Time.realtimeSinceStartup * 512.0) / 512.0, System.Math.Ceiling(Time.unscaledTime * 512.0) / 512.0 };
+            ((int[])state[10])[1] = Time.captureFramerate;
+            double[] run = (double[])state[11];
+            if (run[0] != 0) state[6] = new[] { RunClock(run, 0, from), RunClock(run, 1, from) };
             ((Dictionary<AudioSource, object[]>)state[2]).Clear();
         }
         else if (!on && gates[RecorderAudio] && Time.frameCount >= (int)state[5] && HeldWindowFrame(state) < 0)
         {
             double[] bases = (double[])state[6];
-            double held = (Time.frameCount - (int)state[5]) * RealStep;
+            double held = HeldSeconds(Time.frameCount - (int)state[5], ((int[])state[10])[1]);
             CarryRealClock(state, bases[0] + held, bases[1] + held);
         }
         gates[by] = on;
@@ -2048,6 +2051,13 @@
 
     private static void CarryRealClock(object[] state, double real, double unscaled)
     {
+        double[] run = (double[])state[11];
+        if (run[0] != 0)
+        {
+            run[1] = Time.frameCount;
+            run[3] = real;
+            run[4] = unscaled;
+        }
         double[] carried = (double[])state[9];
         carried[0] = real - Time.realtimeSinceStartup;
         carried[1] = unscaled - Time.unscaledTime;
@@ -2072,12 +2082,59 @@
 
     private static float HeldReal(int kind, float raw)
     {
+        return (float)RealClock(audioState, kind, raw);
+    }
+
+    private static double RealClock(object[] state, int kind, float raw)
+    {
         int frame = Time.frameCount;
-        int window = HeldWindowFrame(audioState);
-        if (window >= 0) return (float)(LevelClockOrigin + (frame - window) * RealStep);
-        if (audioGates[RecorderAudio] && frame >= (int)audioState[5]) return (float)(((double[])audioState[6])[kind] + (frame - (int)audioState[5]) * RealStep);
-        double carried = ((double[])audioState[9])[kind];
-        return double.IsNaN(carried) ? raw : (float)(raw + carried);
+        double[] run = (double[])state[11];
+        if (run[0] != 0 && Time.captureFramerate != run[2] && double.IsNaN(run[5])) run[5] = Time.captureFramerate;
+        int window = HeldWindowFrame(state);
+        int[] rates = (int[])state[10];
+        if (window >= 0) return LevelClockOrigin + HeldSeconds(frame - window, rates[0]);
+        if (((bool[])state[1])[RecorderAudio] && frame >= (int)state[5]) return ((double[])state[6])[kind] + HeldSeconds(frame - (int)state[5], rates[1]);
+        if (run[0] != 0 && frame >= run[1]) return RunClock(run, kind, frame);
+        double carried = ((double[])state[9])[kind];
+        return double.IsNaN(carried) ? raw : raw + carried;
+    }
+
+    // A held run's real clock: on, its first frame, its rate, each kind's value at that frame, and the first other capture rate a read saw
+    private static double RunClock(double[] run, int kind, int frame)
+    {
+        return run[3 + kind] + HeldSeconds(frame - (int)run[1], (int)run[2]);
+    }
+
+    public static string HoldRunClock(int rate, int budgetMs)
+    {
+        string step = InstallStep(budgetMs);
+        if (!step.StartsWith("{\"done\": true", StringComparison.Ordinal)) return step;
+        object[] state = AppDomain.CurrentDomain.GetData(AudioSlot) as object[];
+        if (state == null || state.Length != AudioFields) throw new Exception("the held audio state is another copy's, so the run's real clock cannot be held");
+        double[] run = (double[])state[11];
+        double real = System.Math.Ceiling(RealClock(state, 0, Time.realtimeSinceStartup) * 512.0) / 512.0;
+        double unscaled = System.Math.Ceiling(RealClock(state, 1, Time.unscaledTime) * 512.0) / 512.0;
+        run[1] = Time.frameCount;
+        run[2] = rate;
+        run[3] = real;
+        run[4] = unscaled;
+        run[5] = double.NaN;
+        run[0] = 1;
+        return step;
+    }
+
+    public static int EndRunClock()
+    {
+        object[] state = AppDomain.CurrentDomain.GetData(AudioSlot) as object[];
+        if (state == null || state.Length != AudioFields) return Time.captureFramerate;
+        double[] run = (double[])state[11];
+        if (run[0] == 0) return Time.captureFramerate;
+        int frame = Time.frameCount;
+        int seen = Time.captureFramerate != run[2] || double.IsNaN(run[5]) ? Time.captureFramerate : (int)run[5];
+        bool inForce = HeldWindowFrame(state) < 0 && !(((bool[])state[1])[RecorderAudio] && frame >= (int)state[5]) && frame >= run[1];
+        run[0] = 0;
+        if (inForce) CarryRealClock(state, RunClock(run, 0, frame), RunClock(run, 1, frame));
+        return seen;
     }
 
     private static float HeldRealtime()
@@ -2092,7 +2149,23 @@
 
     private static float HeldUnscaledDelta()
     {
-        return AudioHeld() ? (float)RealStep : Time.unscaledDeltaTime;
+        if (!AudioHeld())
+        {
+            double[] run = (double[])audioState[11];
+            if (run[0] == 0 || Time.frameCount < run[1]) return Time.unscaledDeltaTime;
+            int since = Time.frameCount - (int)run[1];
+            return (float)(HeldSeconds(since, (int)run[2]) - HeldSeconds(since - 1, (int)run[2]));
+        }
+        int[] rates = (int[])audioState[10];
+        int window = HeldWindowFrame(audioState);
+        int frames = window >= 0 ? Time.frameCount - window : Time.frameCount - (int)audioState[5];
+        int rate = window >= 0 ? rates[0] : rates[1];
+        return (float)(HeldSeconds(frames, rate) - HeldSeconds(frames - 1, rate));
+    }
+
+    private static double HeldSeconds(int frames, int rate)
+    {
+        return rate == 30 || rate <= 0 ? frames * RealStep : System.Math.Round(frames * 512.0 / rate) / 512.0;
     }
 
     private static IEnumerable<CodeInstruction> ToHeld(IEnumerable<CodeInstruction> instructions, System.Reflection.MethodBase original)
@@ -2130,12 +2203,19 @@
     {
         double[] cell = AlignCell();
         float step = cell[0] != 0 ? (float)cell[3] : Time.fixedDeltaTime;
+        float trail = FixedTrail(frame, step);
         cell[0] = 1;
-        cell[2] = Time.timeSinceLevelLoad + frame - step * FixedLag;
+        cell[2] = Time.timeSinceLevelLoad + frame - trail;
         cell[3] = step;
         cell[5] = by;
-        Time.fixedDeltaTime = (Time.time - Time.fixedTime + frame - step * FixedLag) / 2f;
+        Time.fixedDeltaTime = (Time.time - Time.fixedTime + frame - trail) / 2f;
         return step;
+    }
+
+    // The two resized steps cover the fixed clock's lag plus a frame less this trail, which must stay under a frame and a step
+    public static float FixedTrail(float frame, float step)
+    {
+        return frame >= step ? step * FixedLag : frame / 2f;
     }
 
     // Time.timeSinceLevelLoad reads the fixed clock in a fixed step and holds precision that Time.time and Time.fixedTime lose to the game's uptime
@@ -2523,8 +2603,11 @@
     {
         if (windowFrame < 0 || Time.captureFramerate > 0) return windowFrame;
         object[] state = AppDomain.CurrentDomain.GetData(AudioSlot) as object[];
-        double held = LevelClockOrigin + (Time.frameCount - windowFrame) * RealStep;
-        if (state != null && state.Length == AudioFields) CarryRealClock(state, held, held);
+        if (state != null && state.Length == AudioFields)
+        {
+            double held = LevelClockOrigin + HeldSeconds(Time.frameCount - windowFrame, ((int[])state[10])[0]);
+            CarryRealClock(state, held, held);
+        }
         windowFrame = -1;
         return -1;
     }
@@ -2566,7 +2649,11 @@
         {
             windowFrame = Time.frameCount;
             object[] audio = AppDomain.CurrentDomain.GetData(AudioSlot) as object[];
-            if (audio != null && audio.Length == AudioFields) ((Dictionary<AudioSource, object[]>)audio[2]).Clear();
+            if (audio != null && audio.Length == AudioFields)
+            {
+                ((Dictionary<AudioSource, object[]>)audio[2]).Clear();
+                ((int[])audio[10])[0] = Time.captureFramerate;
+            }
             double[] cell = AlignCell();
             if (cell[0] == 0) cell[3] = Time.fixedDeltaTime;
             cell[0] = -1;

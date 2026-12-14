@@ -23,8 +23,8 @@ const { compareClip } = await import('../lib/compare/clip.js');
 const { READER_TYPE } = await import('../lib/remote-files.js');
 const { UnityInspectorClient, commandTimeout } = await import('../lib/unity-client.js');
 const { setProcReader } = await import('../lib/game-process.js');
-const { OPAQUE_ORDER_LET_CODE } = await import('../lib/script-include.js');
-const { isOrderHold } = await import('./support/declared.js');
+const { LEVEL_SEED_RUN_CLOCK_END_CODE, OPAQUE_ORDER_LET_CODE } = await import('../lib/script-include.js');
+const { isOrderHold, isRunClockHold } = await import('./support/declared.js');
 
 const advances = (frames) => quickAdvances(frames).map((each) => `advance ${each}`);
 const RECORD_ADVANCES = advances(30 + RECORDER_LEAD_FRAMES);
@@ -142,6 +142,14 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
     },
     execute_code: (request, socket) => {
       const { code } = request.params;
+      if (isRunClockHold(code)) {
+        game.clock = true;
+        return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+      }
+      if (code === LEVEL_SEED_RUN_CLOCK_END_CODE) {
+        game.clock = false;
+        return reply(socket, request.id, { success: true, resultSet: true, result: 30 });
+      }
       if (isOrderHold(code)) game.gate = true;
       if (code.includes(OPAQUE_ORDER_LET_CODE)) game.gate = false;
       if (code.includes('ScriptManager.UnloadScript(')) {
@@ -214,6 +222,8 @@ async function clipGame(t, { onRecorder = finishRecording, scriptReply = null, p
   game.steps = () => game.seen.map((request) => {
     if (request.method === 'execute_code' && isOrderHold(request.params.code)) return 'order on';
     if (request.method === 'execute_code' && request.params.code === OPAQUE_ORDER_LET_CODE) return 'order off';
+    if (request.method === 'execute_code' && isRunClockHold(request.params.code)) return 'clock on';
+    if (request.method === 'execute_code' && request.params.code === LEVEL_SEED_RUN_CLOCK_END_CODE) return 'clock off';
     if (request.method !== 'lockstep') return request.method;
     return request.params.action === 'advance' ? `advance ${request.params.frames}` : request.params.action;
   });
@@ -293,7 +303,7 @@ test('record settings take their boundaries and defaults, the frame the box\'s f
   const defaults = recordSettings({ seconds: 1 });
   assert.deepEqual(defaults.problems, []);
   assert.deepEqual(defaults.settings, {
-    seconds: 1, frames: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
+    seconds: 1, frames: 30, rate: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
   });
   const edges = recordSettings({ seconds: 30, box: [1, 256], offset: [-3, 4], follow: false, backdrop: true });
   assert.deepEqual(edges.problems, []);
@@ -396,15 +406,16 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   const methods = game.methods();
   assert.ok(!methods.includes('simulate_input') && !methods.includes('input_plan'), 'the server neither sends the marked step nor polls its plan');
   const sent = game.steps();
-  assert.deepEqual(sent.slice(0, 4), ['begin', 'list_active_scripts', 'order on', 'ping'], 'lockstep holds the game, then the run lists the loaded scripts and ranks held frames before the first step');
+  assert.deepEqual(sent.slice(0, 5), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping'], 'lockstep holds the game, then the run lists the loaded scripts and ranks held frames before the first step');
   const script = sent.indexOf('execute_script');
   assert.equal(sent[script + 1], 'execute_code', 'the recorder is found once it is loaded');
-  assert.ok(/^return ClipRecorder_[0-9a-f]{16}\.Progress\(\);$/.test(game.seen.filter((request) => request.method === 'execute_code').find((request) => /Progress/.test(request.params.code)).params.code));
+  assert.ok(/^return ClipRecorder_[0-9a-f]{16}\.Progress\(\);$/.test(game.seen.filter((request) => request.method === 'execute_code').find((request) => /\.Progress\(\);$/.test(request.params.code)).params.code));
   assert.deepEqual(sent.slice(script + 2, script + 2 + RECORD_ADVANCES.length), RECORD_ADVANCES, 'the recorder\'s frames are advanced once it is found, a few at first and twice as many each time an advance answers fast');
   assert.equal(sent[script + 2 + RECORD_ADVANCES.length], 'inspect_component', 'its status is read once they have run');
   assert.deepEqual(game.seen.find((request) => request.method === 'inspect_component').params,
     { instanceId: RECORDER_OBJECT_ID, componentType: 'ClipRecorder_0123456789abcdef', memberPath: 'Status' }, 'by the instance id and type its Progress() gave');
-  assert.equal(sent[sent.lastIndexOf('unload_script') + 3], 'run', 'frames run freely once the recorder is unloaded, its folder removed and its claim released');
+  assert.deepEqual(sent.slice(sent.lastIndexOf('unload_script') + 3, sent.lastIndexOf('unload_script') + 5), ['clock off', 'run'],
+    'once the recorder is unloaded, its folder removed and its claim released, the run lets its real clock go and frames run freely');
   assert.deepEqual(sent.slice(-4), ['run', 'game_state', 'order off', 'end'], 'the next step runs after the recording, then held frames stop being ranked and lockstep ends');
   assert.equal(sent.filter((method) => ['begin', 'run', 'end'].includes(method)).length, 3);
 
@@ -424,7 +435,7 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   assert.deepEqual(JSON.parse(args.plan), PLAN);
   assert.deepEqual({ ...args, plan: undefined, outDir: undefined, claim: undefined, hold: undefined }, {
     plan: undefined, outDir: undefined, claim: undefined, hold: undefined,
-    player: '0', frames: '30', width: '6', height: '4', offsetX: '1', offsetY: '-2', follow: 'false', video: 'true', backdrop: '#404040',
+    player: '0', frames: '30', rate: '30', width: '6', height: '4', offsetX: '1', offsetY: '-2', follow: 'false', video: 'true', backdrop: '#404040',
   });
   assert.ok(Number(args.hold) > 60, 'the finished recorder holds the game past the fetch lease');
 
@@ -737,7 +748,7 @@ test('a recording refused by another run\'s claim starts nothing and releases no
   game.slot.entry = { kind: 'sweep', out: '/game/cache/capture-animations/7310/other' };
   const outcome = await recordRun(t, game);
   assert.match(outcome.run.results[0].error, /another animation-capture sweep or clip recording, into \/game\/cache\/capture-animations\/7310\/other, holds this game/);
-  assert.deepEqual(game.steps().filter((method) => method !== 'execute_code'), ['begin', 'list_active_scripts', 'order on', 'run', 'order off', 'end'], 'no script was run or unloaded');
+  assert.deepEqual(game.steps().filter((method) => method !== 'execute_code'), ['begin', 'list_active_scripts', 'order on', 'clock on', 'clock off', 'run', 'order off', 'end'], 'no script was run or unloaded');
   assert.deepEqual(game.slot.entry, { kind: 'sweep', out: '/game/cache/capture-animations/7310/other' }, 'the other run keeps the game');
   assert.deepEqual(await recordTemps(), []);
 });
@@ -761,14 +772,14 @@ test('a clip run holds the game before its first step and ends lockstep before c
   const ok = await recordRun(t, passing, { steps: [{ command: 'ping' }, markedStep()], cleanup: [{ command: 'game_state' }] });
   assert.equal(ok.run.passed, true, JSON.stringify(ok.run));
   const sent = passing.steps();
-  assert.deepEqual(sent.slice(0, 4), ['begin', 'list_active_scripts', 'order on', 'ping']);
+  assert.deepEqual(sent.slice(0, 5), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping']);
   assert.deepEqual(sent.slice(-3), ['order off', 'end', 'game_state'], 'held frames stop being ranked, then lockstep ends, before the cleanup steps');
   assert.equal(ok.run.lockstep, undefined);
 
   const failing = await clipGame(t);
   const failed = await recordRun(t, failing, { steps: [{ command: 'ping', expect: { contains: ['never there'] } }, markedStep()], cleanup: [{ command: 'game_state' }] });
   assert.equal(failed.run.passed, false);
-  assert.deepEqual(failing.steps(), ['begin', 'list_active_scripts', 'order on', 'ping', 'order off', 'end', 'game_state']);
+  assert.deepEqual(failing.steps(), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping', 'clock off', 'order off', 'end', 'game_state']);
 });
 
 test('a clip run canceled while lockstep holds the game ends lockstep before its cleanup', async (t) => {
@@ -783,7 +794,7 @@ test('a clip run canceled while lockstep holds the game ends lockstep before its
     steps: [{ command: 'ping', wait: 1000 }, markedStep()], cleanup: [{ command: 'game_state' }], options: { signal: controller.signal },
   }));
   assert.match(run.canceled, /after 1 of 2 steps/);
-  assert.deepEqual(game.steps(), ['begin', 'list_active_scripts', 'order on', 'ping', advances(30)[0], 'order off', 'end', 'game_state']);
+  assert.deepEqual(game.steps(), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping', advances(30)[0], 'clock off', 'order off', 'end', 'game_state']);
 });
 
 test('a clip run against a mod without lockstep fails before any step, saying the mod lacks it', async (t) => {
@@ -817,7 +828,7 @@ test('a clip run refuses a loaded script it does not load, once lockstep holds t
   const own = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'inline-helper'] });
   const ran = await recordRun(t, own, { steps });
   assert.equal(ran.run.error, undefined, JSON.stringify(ran.run));
-  assert.deepEqual(own.steps(), ['begin', 'list_active_scripts', 'order on', 'ping', 'order off', 'end'], 'scripts its own steps load and a dead server\'s recorder pass');
+  assert.deepEqual(own.steps(), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping', 'clock off', 'order off', 'end'], 'scripts its own steps load and a dead server\'s recorder pass');
 
   const other = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'watch-field', 'compiled-only'] });
   const refused = await recordRun(t, other, { steps });
@@ -860,7 +871,7 @@ test('under lockstep a wait advances its frames in growing advances up to the mo
   assert.equal(run.passed, true, JSON.stringify(run));
   const sent = game.steps().filter((method) => !['execute_code', 'list_active_scripts', 'execute_script', 'unload_script', 'inspect_component'].includes(method));
   assert.ok(advances(9000).includes('advance 3600'));
-  assert.deepEqual(sent, ['begin', 'order on', 'ping', ...advances(30), 'ping', 'ping', ...advances(9000), 'ping', 'advance 1', ...RECORD_ADVANCES, 'run', 'ping', 'order off', 'end'],
+  assert.deepEqual(sent, ['begin', 'order on', 'clock on', 'ping', ...advances(30), 'ping', 'ping', ...advances(9000), 'ping', 'advance 1', ...RECORD_ADVANCES, 'clock off', 'run', 'ping', 'order off', 'end'],
     'a wait under half a frame sends nothing, a half-frame wait rounds up to one frame, and none after the recording advances');
 });
 
@@ -901,7 +912,7 @@ test('under lockstep an until step advances its interval\'s frames between attem
   assert.equal(third.attempts, 3);
   assert.equal(third.frames, 60);
   const until = [
-    'begin', 'list_active_scripts', 'order on', 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping',
+    'begin', 'list_active_scripts', 'order on', 'clock on', 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping', ...advances(15), 'ping',
     'game_state', ...advances(30), 'game_state', ...advances(30), 'game_state', 'simulate_input',
   ];
   assert.deepEqual(game.steps().slice(0, until.length), until);
@@ -982,6 +993,17 @@ test('the plan\'s length in frames follows the mod\'s estimate under a held capt
   assert.equal(planFrames({ sequence: [{ action: 'jump', duration: 100 }, { action: 'jump', duration: 100 }] }), 4 + 3, 'a re-pressed key takes a release frame');
   assert.equal(planFrames({ sequence: [{ wait: 1000 }] }), 30);
   assert.equal(planFrames({ tracks: [[{ action: 'right', duration: 600 }], [{ wait: 200 }, { action: 'fire', duration: 100 }]] }), 18);
+});
+
+test('a held run at another frame rate counts its waits, plans and bounds at that rate', async () => {
+  const { framesOf } = await import('../lib/lockstep.js');
+  const { planBound } = await import('../lib/plan-runner.js');
+  assert.equal(framesOf(1000, 144), 144);
+  assert.equal(planFrames({ sequence: [{ wait: 1000 }] }, 240), 240);
+  const capped = { sequence: [{ action: 'up', duration: 30000, cond: 'ready' }] };
+  assert.equal(planBound(capped), 903);
+  assert.equal(planBound(capped, 144), 4323, 'the cap the mod holds for at 144 frames a second');
+  assert.equal(recordSettings({ seconds: 2 }, { rate: 144 }).settings.frames, 288);
 });
 
 test('the encode flips the raw frames, enlarges them nearest-neighbor and writes H.264 High yuv420p at qp 1 with no B-frames, tagged BT.601, with no audio and moov first', () => {

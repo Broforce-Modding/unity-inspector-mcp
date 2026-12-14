@@ -32,8 +32,10 @@ paths:
 ## Clip recording
 
 - Put every clip refusal that reads only the steps in `recordProblems()`.
-- **The clock**: the recorder restores everything it holds or reseeds, the clock settings (the capture rate only while it still reads 30) and every random source, on finish, on a failure, in `Unload()` and in `OnDestroy`.
-- **Lockstep**: a clip run holds the game from one `begin` before step 1 to its last record step, which sends `run`, never `end`, after its recorder's unload. Nothing sends `run` earlier, and a record that fails keeps the hold for the records after it. Keep `keepAliveMs` under the mod's 120 s lockstep idle limit.
+- **The clock**: the recorder restores everything it holds or reseeds, the clock settings (the capture rate only while it still reads the run's rate) and every random source, on finish, on a failure, in `Unload()` and in `OnDestroy`.
+- **Lockstep**: a clip run holds the game from one `begin` before step 1 to its last record step, which sends `run`, never `end`, after its recorder's unload; a run naming a `frameRate` never sends `run`. Nothing sends `run` earlier, and a record that fails keeps the hold for the records after it. Keep `keepAliveMs` under the mod's 120 s lockstep idle limit.
+- **The frame rate**: set a named `frameRate` with one `execute_code` after `begin` and read it back. Check a held run's rate only from the run clock's let-go reply, sending no read of its own: lockstep's `begin` reply reports 30 whatever the rate, `advance` reports none and `end` the rate it restored. Count every span of game time a held run turns into frames at `hold.rate`, never `LOCKSTEP_FPS`. Keep `MAX_FRAME_RATE` and the C# rate checks at or below 512, the held clock's steps a second: above it `HeldSeconds` gives some frames a zero `unscaledDeltaTime`.
+- **The run clock**: a run lockstep holds turns on its real clock (`LevelSeed.HoldRunClock` through `installLevelSeed()`) before step 1, after the level seed's own install, and lets it go through `letRunClockGo()` before each lockstep `run` that releases it and before the order gate closes, on every path but a game gone; `shutdownServer()` lets it go for a run still going.
 - **A step form that runs only held** joins the `held` test in `checkCommand()` (`lib/check/command.js`).
 - **The wait**: compile nothing per frame, and wake each advance on the call's cancel and on the target's liveness.
 - **After a record** that is not the run's last, or after any record under `hold`, the next step starts on the frame `Status` first read `done`.

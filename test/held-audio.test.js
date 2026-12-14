@@ -550,3 +550,181 @@ test('the held audio model plays, ends, loops, pauses, seeks, delays, holds one-
     'inactive: Play,set_timeSamples,set_pitch,set_loop,Pause,UnPause,PlayOneShot,set_clip,Stop; 0 new entries; reads False 300',
   ], 'each line reads isPlaying, time and timeSamples; a 1050-sample clip at 3000 Hz plays 100 samples a 30 fps capture frame at pitch 1');
 });
+
+const CLOCK_ENGINE = `namespace UnityEngine
+{
+    public static class Time
+    {
+        public static int frameCount;
+        public static int captureFramerate;
+        public static float realtimeSinceStartup;
+        public static float unscaledTime;
+        public static float unscaledDeltaTime;
+    }
+    public sealed class AudioSource { }
+}
+`;
+
+const CLOCK_SCENARIOS = `
+    static int window = -1;
+    static int HeldWindow() { return window; }
+    static float LevelClockTime() { return 0f; }
+    public static string InstallStep(int budgetMs) { return "{\\"done\\": true, \\"stage\\": \\"done\\", \\"progress\\": 1}"; }
+    static void At(int frame, float raw) { Time.frameCount = frame; Time.realtimeSinceStartup = raw; Time.unscaledTime = raw + 1f; Time.unscaledDeltaTime = 0.25f; }
+    static void Show(string label)
+    {
+        Console.WriteLine(label + ": " + HeldRealtime().ToString("R") + " " + HeldUnscaledTime().ToString("R") + " " + HeldUnscaledDelta().ToString("R"));
+    }
+    public static void Main()
+    {
+        audioState = STATE;
+        audioGates = (bool[])audioState[1];
+        AppDomain.CurrentDomain.SetData(AudioSlot, audioState);
+        audioState[7] = (Func<int>)HeldWindow;
+        Time.captureFramerate = 144;
+        At(100, 50.3f); Show("unheld f100");
+        HoldRunClock(144, 3000);
+        Show("run on f100");
+        At(101, 50.301f); Show("run f101");
+        At(244, 50.4f); Show("run f244");
+        HeldLevelAwake();
+        At(245, 51f); Show("run after a load f245");
+        GateAudio(RecorderAudio, true, () => 0.0, 251);
+        At(251, 52f); Show("record f251");
+        At(260, 52.5f); Show("record f260");
+        GateAudio(RecorderAudio, false);
+        At(261, 53f); Show("run after the record f261");
+        Time.captureFramerate = 60;
+        At(262, 53f); Show("run at another rate f262");
+        Time.captureFramerate = 144;
+        At(270, 53f);
+        Console.WriteLine("end reads " + EndRunClock());
+        At(271, 60f); Show("after the run f271");
+        HeldLevelAwake();
+        At(272, 61f); Show("after a load f272");
+        HoldRunClock(144, 3000);
+        window = 280;
+        ((int[])audioState[10])[0] = 144;
+        At(290, 62f); Show("window in a run f290");
+        Console.WriteLine("end reads " + EndRunClock());
+        At(291, 62f); Show("window after the run f291");
+        ((int[])audioState[10])[0] = 60;
+        GateAudio(RecorderAudio, true, () => 0.0, 291);
+        At(300, 70f); Show("window over a record f300");
+    }
+`;
+
+const clockHarness = (seed) => `using System;
+using System.Collections.Generic;
+using UnityEngine;
+public class LevelSeed
+{
+    private const int RecorderAudio = 0;
+    private const int SeededAudio = 1;
+    private static object[] audioState;
+    private static bool[] audioGates;
+    ${slice(seed, 'private const double LevelClockOrigin', ';')}
+    ${slice(seed, 'private const double RealStep', ';')}
+    ${slice(seed, 'public const string AudioSlot', ';')}
+    ${slice(seed, 'private const int AudioFields', ';')}
+    static readonly object[] STATE = ${slice(seed, 'new object[] { null, new bool[2]', ' };')}
+${slice(seed, '    public static void GateAudio(', '\n    }\n')}
+${slice(seed, '    private static int HeldWindowFrame(object[] state)', '\n    }\n')}
+${slice(seed, '    private static void CarryRealClock(', '\n    }\n')}
+${slice(seed, '    private static void HeldLevelAwake()', '\n    }\n')}
+${slice(seed, '    private static bool AudioHeld()', '\n    }\n')}
+${slice(seed, '    private static float HeldReal(int kind, float raw)', '\n    }\n\n    private static float HeldRealtime()').replace('\n\n    private static float HeldRealtime()', '')}
+${slice(seed, '    private static float HeldRealtime()', '\n    }\n')}
+${slice(seed, '    private static float HeldUnscaledTime()', '\n    }\n')}
+${slice(seed, '    private static float HeldUnscaledDelta()', '\n    }\n')}
+${slice(seed, '    private static double HeldSeconds(', '\n    }\n')}
+${CLOCK_SCENARIOS}
+}
+`;
+
+test('a held run\'s real clock counts its own frames at its rate from the frame it goes on, across level loads and records, carries on after it ends, and names another capture rate a read saw', { skip: cecil ? false : 'needs mono, mcs and Mono.Cecil' }, (t) => {
+  const seed = classSource('LevelSeed');
+  const dir = mkdtempSync(join(tmpdir(), 'run-clock-model-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'engine.cs'), CLOCK_ENGINE);
+  writeFileSync(join(dir, 'harness.cs'), clockHarness(seed));
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf-8' });
+    assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
+    return result.stdout;
+  };
+  run('mcs', ['-target:library', `-out:${join(dir, 'UnityEngine.dll')}`, join(dir, 'engine.cs')]);
+  run('mcs', ['-r:System.Core.dll', `-r:${join(dir, 'UnityEngine.dll')}`, `-out:${join(dir, 'harness.exe')}`, join(dir, 'harness.cs')]);
+  const lines = run('mono', ['--optimize=-float32', join(dir, 'harness.exe')]).trim().split('\n');
+  assert.deepEqual(lines, [
+    'unheld f100: 50.3 51.3 0.25',
+    'run on f100: 50.30078 51.30078 0.0078125',
+    'run f101: 50.3085938 51.3085938 0.0078125',
+    'run f244: 51.30078 52.30078 0.0078125',
+    'run after a load f245: 51.3085938 52.3085938 0.0078125',
+    'record f251: 51.34961 52.34961 0.0078125',
+    'record f260: 51.41211 52.41211 0.0078125',
+    'run after the record f261: 51.41992 52.41992 0.0078125',
+    'run at another rate f262: 51.42578 52.42578 0.005859375',
+    'end reads 60',
+    'after the run f271: 58.48242 59.48242 0.25',
+    'after a load f272: 61 62 0.25',
+    'window in a run f290: 256.0703 256.0703 0.0078125',
+    'end reads 144',
+    'window after the run f291: 256.076172 256.076172 0.005859375',
+    'window over a record f300: 256.333984 256.333984 0.017578125',
+  ], 'each line reads realtimeSinceStartup, unscaledTime and unscaledDeltaTime; a window open over a record wins; raw time moves by whatever the host took, the held clock by k frames at 144 a second on the 1/512 s grid');
+});
+
+const ALIGN_ENGINE = `namespace UnityEngine
+{
+    public static class Time { public static float timeSinceLevelLoad, time, fixedTime, fixedDeltaTime; }
+}
+`;
+
+const alignHarness = (seed) => `using System;
+using UnityEngine;
+public class LevelSeed
+{
+    ${slice(seed, 'public const string AlignSlot', ';')}
+    ${slice(seed, 'public const float FixedLag', ';')}
+    private static double[] alignCell;
+${slice(seed, '    private static double[] AlignCell()', '\n    }\n')}
+${slice(seed, '    public static float AlignFixedStep(', '\n    }\n')}
+${slice(seed, '    public static float FixedTrail(', '\n    }\n')}
+    public static void Main()
+    {
+        foreach (float[] at in new[] { new[] { 1f / 144, 0f }, new[] { 0.25f / 30, 0.002f }, new[] { 1f / 61, 0.01f }, new[] { 1f / 30, 0.005f } })
+        {
+            alignCell = null;
+            AppDomain.CurrentDomain.SetData(AlignSlot, null);
+            Time.fixedDeltaTime = 1f / 60;
+            Time.timeSinceLevelLoad = 10f;
+            Time.fixedTime = 100f;
+            Time.time = 100f + at[1];
+            AlignFixedStep(at[0], 1);
+            Console.WriteLine(at[0].ToString("R") + " " + Time.fixedDeltaTime.ToString("R") + " " + ((float)AlignCell()[2] - Time.timeSinceLevelLoad).ToString("R"));
+        }
+    }
+}
+`;
+
+test('the fixed-step aligner keeps both resized steps positive and the aligned step inside the frame, a frame shorter than the game\'s step included', { skip: cecil ? false : 'needs mono, mcs and Mono.Cecil' }, (t) => {
+  const seed = classSource('LevelSeed');
+  const dir = mkdtempSync(join(tmpdir(), 'fixed-trail-model-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'engine.cs'), ALIGN_ENGINE);
+  writeFileSync(join(dir, 'harness.cs'), alignHarness(seed));
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf-8' });
+    assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
+    return result.stdout;
+  };
+  run('mcs', ['-target:library', `-out:${join(dir, 'UnityEngine.dll')}`, join(dir, 'engine.cs')]);
+  run('mcs', [`-r:${join(dir, 'UnityEngine.dll')}`, `-out:${join(dir, 'harness.exe')}`, join(dir, 'harness.cs')]);
+  for (const line of run('mono', ['--optimize=-float32', join(dir, 'harness.exe')]).trim().split('\n')) {
+    const [frame, first, end] = line.split(' ').map(Number);
+    assert.ok(first > 0, `a ${frame} s frame's first resized step is ${first} s`);
+    assert.ok(end > 0 && end < frame, `a ${frame} s frame's aligned step ends ${end} s into it`);
+  }
+});

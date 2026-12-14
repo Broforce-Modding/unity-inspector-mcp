@@ -16,4 +16,4 @@ paths:
 - Every end path releases the owner's plans, every compiled condition and the `sceneLoaded` handler, once.
 - A segment the mod stops ends the whole plan, starting no later segment. A scene load during a conditioned pause fails the plan through the runner's own `sceneLoaded` handler.
 - The result keeps the mod's plan-result shape, its step numbers, `framesRead` indices and error texts in the plan's own numbering. `StepNumber` and `StopText` match the mod's `Finish` wording: change them with it.
-- **`planBound()`** stays an upper bound on the frames from the first tick to done for every segment kind. A change to a branch of the mod's `InputSimulator` that decides a frame changes it in the same change.
+- **`planBound()`** stays an upper bound on the frames from the first tick to done for every segment kind, counting milliseconds at the run's rate as `PlanRunner.Frames` does. A change to a branch of the mod's `InputSimulator` that decides a frame changes it in the same change.

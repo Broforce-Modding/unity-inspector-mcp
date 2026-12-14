@@ -881,7 +881,7 @@ test('a misspelled script key is refused before anything is sent', async (t) => 
 
   const run = await runTestScript(scriptPath, client);
   assert.equal(run.passed, false);
-  assert.match(run.error, /unknown script key "continueOnFailur" \(allowed: name, description, args, steps, cleanup, continueOnFailure, expectCallers, hold\)/);
+  assert.match(run.error, /unknown script key "continueOnFailur" \(allowed: name, description, args, steps, cleanup, continueOnFailure, expectCallers, hold, frameRate\)/);
   assert.match(run.error, /unknown script key "cleanp"/);
   assert.equal(client.sent.length, 0);
 });

@@ -1,4 +1,3 @@
-    private const int Rate = 30;
     private const int MaxHoldMs = 60000;
     private const int DefaultHoldMs = 50;
     private const int SegmentPlain = 0, SegmentIdle = 1, SegmentHold = 2, SegmentPause = 3;
@@ -50,6 +49,7 @@
     }
 
     private readonly object owner = new object();
+    private int rate;
     private Newtonsoft.Json.Linq.JObject plainPlan;
     private int plainId = -1;
     private int player;
@@ -69,8 +69,9 @@
     private bool released;
     private string result;
 
-    public static PlanRunner Arm(string plan)
+    public static PlanRunner Arm(string plan, int rate)
     {
+        if (rate < 1 || rate > 512) throw new ArgumentException("the rate must be a whole number of frames a second from 1 to 512, got " + rate);
         Newtonsoft.Json.Linq.JObject given;
         try
         {
@@ -81,6 +82,7 @@
             throw new ArgumentException("the plan is not a JSON object: " + ex.Message);
         }
         PlanRunner runner = new PlanRunner();
+        runner.rate = rate;
         Newtonsoft.Json.Linq.JArray sequence = given["sequence"] as Newtonsoft.Json.Linq.JArray;
         Newtonsoft.Json.Linq.JArray trackList = given["tracks"] as Newtonsoft.Json.Linq.JArray;
         bool conditioned = Present(given["until"]);
@@ -179,7 +181,7 @@
                     {
                         run.Steps.Add(track.Steps[next].Sent);
                         if (track.Steps[next].Key != null) run.Kind = SegmentPlain;
-                        run.Frames += Frames(track.Steps[next].WaitMs);
+                        run.Frames += runner.Frames(track.Steps[next].WaitMs);
                         next++;
                     }
                     track.Segments.Add(run);
@@ -236,9 +238,9 @@
         }
     }
 
-    private static int Frames(int ms)
+    private int Frames(int ms)
     {
-        return (int)(((long)ms * Rate + 500) / 1000);
+        return (int)(((long)ms * rate + 500) / 1000);
     }
 
     public void Tick()
