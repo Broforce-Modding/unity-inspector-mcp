@@ -13,7 +13,7 @@ Before its PR, a tool change runs `npm test` and the set from its branch's check
 The set's checks fail whenever a launch logs an entry, its plays that cause errors on purpose included. A change meets the set's bar when every play is complete with every `expect` holding, with no recovery, no leftover, no missing or cut log and no Issues read that did not complete, every launch's loaded builds proven, and the change's report tracing each accounted entry to its cause.
 
 - A change to the Unity Inspector Mod runs the set with `--build unity-inspector-mod=<rev>`, which needs the configured builder (`BROFORCE_BUILD_CMD`).
-- Add a new in-game script as a play in one of `scripts/checks/inspector-set-*.check.json`, keeping each check file's play order so every play starts where the play before it leaves the game.
+- Add a new in-game script as a play in one of `scripts/checks/inspector-set-*.check.json`, placing it so every play starts where the play before it in run order (`docs/checks.md` › The command) leaves the game.
 - Start a script run by hand in campaign 0 level 2 (`go_to_level {campaignIndex: 0, levelIndex: 1}`).
 - The table's Control Enemies Mod and test bros needs apply only to a script run by hand.
 - A step writing under the temp folder or the game's cache folder names its path per game process, and first removes every path of that name pattern whose game process is no longer running.

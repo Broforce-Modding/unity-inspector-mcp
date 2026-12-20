@@ -663,7 +663,12 @@ test('no tool reads the process table but the watcher\'s stat, or signals anythi
   const tokenFile = path.join(root, 'tokens', `${SESSION}.token`);
   await fs.mkdir(path.dirname(tokenFile), { recursive: true });
   await fs.writeFile(tokenFile, `${tokenOf(SESSION)}\n`);
-  await onlyTheWatcherRead(t, { host: '127.0.0.1', port: 1, tokenFile, watch: WATCH, state: 'up' }, { timeout: 0 });
+  const silent = await startStubServer((request, socket) => reply(socket, request.id, {}), { hello: 'silent' });
+  t.after(() => silent.close());
+  const before = unityClient.connectTimeoutMs;
+  unityClient.connectTimeoutMs = 300;
+  t.after(() => { unityClient.connectTimeoutMs = before; });
+  await onlyTheWatcherRead(t, { host: '127.0.0.1', port: silent.port, tokenFile, watch: WATCH, state: 'up' }, { timeout: 0 });
 });
 
 const callsLog = async () => (await fs.readFile(path.join(root, 'calls.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean);
@@ -1202,14 +1207,36 @@ test('a connect that fails, and a close during the hello, name the launcher and 
   await resolveTarget();
 
   stub.hello = 'close';
-  assert.equal(placedWording(errorText(await call('list_campaigns'))), `Error: The connection to instance ${SESSION}'s game at ` +
-    `127.0.0.1:${stub.port} was closed before its handshake was answered: ${hold('reads up')}.`);
+  const closed = calledInTest(t, 'list_campaigns');
+  await until(() => stub.connectionCount >= 2, t, closed, 'a second connect while the record reads up');
+  await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: stub.port, tokenFile, watch: WATCH, state: 'lost', reason: 'the link dropped' });
+  assert.equal(placedWording(errorText(await closed)), `Error: The connection to instance ${SESSION}'s game at ` +
+    `127.0.0.1:${stub.port} was closed before its handshake was answered: ${hold('reads lost (the link dropped)')}.`);
 
   await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: 1, tokenFile, watch: WATCH, state: 'lost', reason: 'the link dropped' });
   invalidateGameProcessScan();
   assert.equal(placedWording(errorText(await call('list_campaigns'))), `Error: Could not connect to instance ${SESSION}'s game at ` +
     `127.0.0.1:1 (ECONNREFUSED): ${hold('reads lost (the link dropped)')}.`);
   onlyWatcherStats(calls);
+});
+
+test('a connect refused while the record reads up with its watcher running waits, and the command runs once the launcher reopens the forward', { timeout: 30000, skip: !isLinux }, async (t) => {
+  const { reader, calls } = watcherReader();
+  setProcReader(reader);
+  const port = await refusedPort();
+  const tokenFile = path.join(root, 'tokens', `${SESSION}.token`);
+  await fs.mkdir(path.dirname(tokenFile), { recursive: true });
+  await fs.writeFile(tokenFile, `${tokenOf(`reopened-${Math.random()}`)}\n`);
+  await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port, tokenFile, watch: WATCH, state: 'up' });
+  invalidateGameProcessScan();
+  await resolveTarget();
+
+  const from = calls.length;
+  const answered = calledInTest(t, 'list_campaigns');
+  await until(() => statsAfter(calls, from) >= 3, t, answered, 'the refused connect waiting on the record');
+  const stub = await startStubServer((request, socket) => reply(socket, request.id, { campaigns: [] }), { port });
+  t.after(() => stub.close());
+  assert.deepEqual(payload(await answered), { campaigns: [] });
 });
 
 // The game ends while the call runs on: what the next connect of the same call says comes from the record as it stands then
@@ -1419,6 +1446,13 @@ test('wait_for_game and a plain launch on a record whose inspector does not answ
   assert.equal(refused.state, 'connection-refused');
   assert.match(placedWording(refused.message), new RegExp(`: ${escaped(hold('reads up'))}\\.$`));
 
+  const silent = await startStubServer((request, socket) => reply(socket, request.id, {}), { hello: 'silent' });
+  t.after(() => silent.close());
+  const before = unityClient.connectTimeoutMs;
+  unityClient.connectTimeoutMs = 300;
+  t.after(() => { unityClient.connectTimeoutMs = before; });
+  await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: silent.port, tokenFile, watch: WATCH, state: 'up' });
+  invalidateGameProcessScan();
   const launched = payload(await calledInTest(t, 'launch_game'));
   assert.equal(launched.success, false);
   assert.equal(launched.alreadyRunning, true);
@@ -1573,11 +1607,12 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
   const remote = fakeRemoteFs();
   remote.write(remote.playerLog, 'before the run\n');
   let moveTo = null;
+  let moved = { state: 'up' };
   // The launcher reopens a dropped forward on another port and rewrites the record before the step's next command
   const forward = (port) => remoteFsHandler(remote, {
     list_bros: async (request, socket) => {
       if (moveTo === null) return reply(socket, request.id, { on: port });
-      await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, state: 'up' });
+      await writeEndpointRecord(instanceDir, { host: '127.0.0.1', port: moveTo, tokenFile, watch: WATCH, ...moved });
       moveTo = null;
       reply(socket, request.id, { on: port });
       socket.destroy();
@@ -1620,10 +1655,11 @@ test('a run_test_script whose record moves mid-run follows it for its steps, cle
     steps: [{ command: 'list_bros', expect: { success: false }, until: { timeout: 30, interval: 0.2 } }, { command: 'list_campaigns' }],
   }));
   moveTo = deadPort;
+  moved = { state: 'lost', reason: 'the link dropped' };
   const failed = payload(await calledInTest(t, 'run_test_script', { script: toDead }));
   assert.equal(failed.passed, false);
   assert.match(failed.results.find((step) => step.step === 2).preview, new RegExp(`^Could not connect to instance ${SESSION}'s game at 127\\.0\\.0\\.1:${deadPort} \\(ECONNREFUSED\\): ` +
-    `the configured launcher holds instance ${SESSION}'s connection to its game on another machine, and its endpoint record reads up\\.`));
+    `the configured launcher holds instance ${SESSION}'s connection to its game on another machine, and its endpoint record reads lost \\(the link dropped\\)\\.`));
 });
 
 test('read_log whose sync reaches a moved address reads the mirror of that address', { timeout: 30000, skip: !isLinux }, async (t) => {

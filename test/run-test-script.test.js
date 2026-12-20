@@ -454,6 +454,22 @@ test('a crash-like error with the game still running does not skip cleanup', asy
   assert.equal(run.cleanup[0].success, true);
 });
 
+test('a step whose connection dropped while the game still answers marks the run connectionLost', async (t) => {
+  startRecording();
+  let dropped = false;
+  answer = (request, socket) => {
+    if (request.method === 'execute_code' && !dropped) {
+      dropped = true;
+      return socket.destroy();
+    }
+    reply(socket, request.id, { success: true });
+  };
+  const scriptPath = await writeScript(t, { steps: [{ command: 'execute_code', params: { code: 'x' } }, { command: 'ping' }] });
+
+  const run = await runTestScript(scriptPath, client, { isRunning: async () => true });
+  assert.equal(typeof run.connectionLost, 'string');
+});
+
 test('cleanup stops once the game dies under a cleanup step', async (t) => {
   startRecording();
   answer = (request, socket) => {
@@ -944,6 +960,57 @@ test('a held run holds its real clock from before its first step and lets it go 
   startRecording();
   run = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }] }), client, { isRunning: async () => true });
   assert.deepEqual(requests.map(orderLine), ['ping'], 'an unheld run holds no clock');
+});
+
+function heldGame({ endedLockstep = true, letGoRate = 30, failing = null } = {}) {
+  return (request, socket) => {
+    const code = request.params?.code;
+    if (isRunClockHold(code)) return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+    if (code === LEVEL_SEED_RUN_CLOCK_END_CODE) return reply(socket, request.id, { success: true, resultSet: true, result: letGoRate });
+    if (request.method === failing) return fail(socket, request.id, 'the step failed');
+    if (request.method === 'lockstep' && request.params.action === 'end') return reply(socket, request.id, { success: true, ended: endedLockstep });
+    reply(socket, request.id, { success: true, frame: 1 });
+  };
+}
+
+test('a held run whose lockstep had already ended when the run ended it reports no frame rate', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = heldGame({ endedLockstep: false });
+  answer.ownsSlices = true;
+
+  const run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }] }), client, { isRunning: async () => true });
+  assert.equal(run.frameRate, null);
+  assert.equal(run.holdLost, 'lockstep had already ended when the run ended it');
+  assert.equal(run.passed, false);
+});
+
+test('a held run whose step\'s command timed out and whose lockstep had ended by the run\'s end says its hold was lost', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const held = heldGame({ endedLockstep: false, letGoRate: 0 });
+  answer = (request, socket) => (request.method === 'list_campaigns' ? undefined : held(request, socket));
+  answer.ownsSlices = true;
+  const quick = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  quick.silenceWindowMs = 300;
+  t.after(() => quick.disconnect());
+
+  const run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'list_campaigns' }] }), quick, { isRunning: async () => true });
+  assert.match(run.results[0].error, /^Command timeout after 300ms with nothing from the game/);
+  assert.equal(run.holdLost, 'lockstep had already ended when the run ended it');
+  assert.equal(run.frameRate, null);
+});
+
+test('a held run whose step failed and whose rate check failed names the step\'s failure first', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = heldGame({ letGoRate: 0, failing: 'list_campaigns' });
+  answer.ownsSlices = true;
+
+  const run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'ping' }, { command: 'list_campaigns' }] }), client, { isRunning: async () => true });
+  assert.equal(run.error, 'Step 2 list_campaigns failed: the step failed; '
+    + 'The game ran at a capture frame rate of 0, not the run\'s 30, so the run did not hold its frame rate');
+  assert.equal(run.frameRate, null);
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {

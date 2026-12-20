@@ -37,6 +37,7 @@ import {
   UsageError,
   buildReport,
   captureLogTail,
+  markCaptureLog,
   cellSequence,
   describeCells,
   describeExpectation,
@@ -3231,6 +3232,30 @@ test('captureLogTail degrades when there is no log to read', async (t) => {
 
   const blown = await captureLogTail({ resolveLog: async () => { throw new Error('log search exploded'); } });
   assert.match(formatLogTail(blown), /log search exploded/);
+});
+
+test('the log mark of a sweep is taken again once after a lost connection, and a second loss or another failure is kept for the tail to name', async (t) => {
+  const dir = await tempDir(t);
+  const logPath = path.join(dir, 'Player.log');
+  await fs.writeFile(logPath, '[Script:animation-capture] a line from an earlier sweep\n');
+  const resolveLog = async () => ({ path: logPath });
+  const losing = (losses, error = () => Object.assign(new Error('the connection was lost'), { lostConnection: true })) => {
+    let left = losses;
+    return async (use) => {
+      if (left-- > 0) throw error();
+      return use();
+    };
+  };
+
+  const mark = await markCaptureLog(resolveLog, losing(1));
+  assert.equal(mark.path, logPath);
+  assert.equal(mark.offset, (await fs.stat(logPath)).size);
+  assert.deepEqual(await markCaptureLog(resolveLog, losing(2)), { error: 'the connection was lost' });
+  assert.deepEqual(await markCaptureLog(resolveLog, losing(1, () => new Error('the sync failed'))), { error: 'the sync failed' });
+
+  const tail = await captureLogTail({ resolveLog, since: { error: 'the connection was lost' }, withLog: losing(0) });
+  assert.deepEqual(tail.lines, []);
+  assert.match(tail.error, /the connection was lost$/);
 });
 
 test('runCapture tails the game log when the sweep never finishes, from where the sweep started', { timeout: 20000 }, async (t) => {

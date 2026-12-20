@@ -19,6 +19,7 @@ paths:
 - Copy every file a run keeps out of an instance and its server before that instance's `stop_game { remove: true }` and the server's end.
 - Every change that can open a queue to a waiting instance wakes it through `changed()`, never a timed poll.
 - An instance's launch words are the check's `launch` words (`comp.words`), never the `--build-set` the runner adds.
+- Read the patch digest (`PATCH_DIGEST_CODE`) only inside the launch's loaded-builds read and the pre-play object-table read, never in an `execute_code` of its own.
 
 ## Proof of loaded builds
 

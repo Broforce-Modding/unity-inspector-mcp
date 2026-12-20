@@ -14,6 +14,9 @@ const { checkCommand } = await import('../lib/check/command.js');
 const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
 const { judgeIdentity } = await import('../lib/check/identity.js');
 
+const { SCAN_MARK } = await import('../lib/check/runner.js');
+
+const digestLine = (count, fill) => `patches ${count} ${fill.repeat(64)}`;
 const playOf = (args) => /[/\\]plays[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
 const passed = { success: true, passed: true, totalSteps: 1, successfulSteps: 1, results: [{ step: 1, command: 'ping', success: true, result: 5 }] };
 const failedWith = (step) => ({ success: true, passed: false, totalSteps: 1, successfulSteps: 0, results: [{ step: 1, command: 'execute_code', success: false, ...step }] });
@@ -119,7 +122,7 @@ test("a failed identity check's note reads the whole log read from a server star
     return { success: true, instance: { seq: 1 }, runningInstances: [{ id, host: os.hostname() }] };
   });
   const loaded = { assemblies: [], modEntries: [{ folder: 'Fixture Mod', id: 'FixtureMod', path: 'Mods/Fixture Mod', assemblyName: 'FixtureMod.dll', enabled: true }] };
-  answerTool('execute_code', ({ args }) => (args.code.includes('LoadedBuilds.Read()') ? { success: true, result: JSON.stringify(loaded) } : undefined));
+  answerTool('execute_code', ({ args }) => (args.code.includes('LoadedBuilds.Read()') ? { success: true, result: `${digestLine(1, 'a')}\n${JSON.stringify(loaded)}` } : undefined));
   answerTool('read_log', () => ({ success: true, content }));
   const { out } = await runCheck(t, [{ id: 'p', steps: [{ command: 'ping' }] }]);
 
@@ -146,7 +149,7 @@ test('a Windows-build launch accounts its game output as absent and a player log
       return { success: true, instance: { seq: 1 }, runningInstances: [{ id, host: os.hostname() }] };
     });
     answerTool('execute_code', ({ args }) => {
-      if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: JSON.stringify({ platform, assemblies: [], modEntries: [] }) };
+      if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: `${digestLine(1, 'a')}\n${JSON.stringify({ platform, assemblies: [], modEntries: [] })}` };
       if (args.code.endsWith('return BroMakerIssues.Frame();')) return { success: true, result: 1 };
       if (args.code.includes('BroMakerIssues.Read(')) return { success: true, result: JSON.stringify({ issues: [] }) };
       return undefined;
@@ -207,7 +210,8 @@ test('an instance that stopped its game for a queue bound to another host launch
       .then(() => ({ ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] }));
   });
   placeOnHosts();
-  answerTool('ping', () => ({ success: true, mainThreadAnswered: false }));
+  const ranTwice = (id) => toolCalls.some((one) => one.id === id && one.name === 'run_test_script' && playOf(one.args) === 'twice');
+  answerTool('ping', ({ id }) => ({ success: true, mainThreadAnswered: !ranTwice(id) }));
   const { summary, out } = await runChecks(t, [
     { check: 'a', sides: ['head'], launch: { args: '--seed w' }, plays: [{ id: 'twice', steps: ping }, { id: 'other', steps: ping }, { id: 'third', steps: ping }] },
     { check: 'b', sides: ['head'], launch: { args: '--seed w' }, plays: [{ id: 'p', steps: ping }] },
@@ -218,7 +222,7 @@ test('an instance that stopped its game for a queue bound to another host launch
   assert.deepEqual(launches.map((launch) => `${launch.composition} ${launch.reason}`).sort(), ['a/head first', 'a/head first', 'a/head recover', 'b/head first']);
   const idle = launches.find((launch) => launch.composition === 'b/head').instance.id;
   const launch = '{"launchArgs":"--seed w"}';
-  assert.deepEqual(callsOf(idle), [`launch_game ${launch}`, 'b/p', 'stop_game {}', `launch_game ${launch}`, 'a/third', 'stop_game {}', 'stop_game {"remove":true}']);
+  assert.deepEqual(callsOf(idle), [`launch_game ${launch}`, 'b/p', 'stop_game {}', `launch_game ${launch}`, 'a/other', 'a/third', 'stop_game {}', 'stop_game {"remove":true}']);
 });
 
 test('a failed launch is recorded on the machine the launcher lists its instance on whatever its state, else on the machine of the launch before it', { timeout: 60000 }, async (t) => {
@@ -305,4 +309,168 @@ test('a DLL in a Config build entry\'s folder raises no identity problem against
   const folderHashes = { '/abs/pin': { 'fixture.dll': 'a'.repeat(64) } };
   const { mismatches } = judgeIdentity({ launch: 1, receipt, composition, folderHashes });
   assert.deepEqual(mismatches, []);
+});
+
+const callerOf = () => toolCalls.at(-1).id;
+const takeOf = (args) => /[/\\]take(\d+)[/\\]/.exec(args.script)[1];
+const readPlay = async (out, side, k) => JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'plays', 'p', side, 'take1', `try${k}`, 'play.json'), 'utf8'));
+
+test('a try whose connection to the game was lost, or whose hold was lost, uses up no try and its take runs again', async (t) => {
+  for (const [cause, field] of [['connection', { connectionLost: 'The connection to the game was closed while the command ran' }], ['hold', { holdLost: 'lockstep is not begun: send begin first' }]]) {
+    let runs = 0;
+    answerRunTestScript(() => (++runs === 1 ? { ...failedWith({ error: 'the step failed' }), ...field } : passed));
+    const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
+
+    assert.deepEqual(rows(summary, 'p'), [{ side: 'head', take: 1, status: 'complete', tries: 2, reason: null }], cause);
+    assert.equal((await readPlay(out, 'head', 1)).infrastructure, cause);
+    assert.equal(Object.hasOwn(await readPlay(out, 'head', 2), 'infrastructure'), false, cause);
+  }
+});
+
+test('a take whose game went silent on an instance its silences on two plays retire goes back to its side for another instance', { timeout: 60000 }, async (t) => {
+  let silentOn = null;
+  const silenced = new Set();
+  answerRunTestScript((args) => {
+    if (!args.script.includes(`${path.sep}head${path.sep}`)) return passed;
+    silentOn ??= callerOf();
+    if (callerOf() !== silentOn || silenced.has(playOf(args))) return passed;
+    silenced.add(playOf(args));
+    return failedWith({ error: 'the step failed' });
+  });
+  answerTool('ping', ({ id }) => ({ success: true, mainThreadAnswered: id !== silentOn }));
+  const { summary, out } = await runChecks(t, [{ check: 'c', plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] }], ['--instances', '2']);
+
+  for (const play of ['p', 'q']) {
+    assert.deepEqual(rows(summary, play), [{ side: 'head', take: 1, status: 'complete', tries: 2, reason: null }, { side: 'base', take: 1, status: 'complete', tries: 1, reason: null }], play);
+    const first = JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'plays', play, 'head', 'take1', 'try1', 'play.json'), 'utf8'));
+    assert.equal(first.infrastructure, 'silent', play);
+  }
+  const ranQOn = async (k) => JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'plays', 'q', 'head', 'take1', `try${k}`, 'play.json'), 'utf8')).launch;
+  assert.notEqual(await ranQOn(2), await ranQOn(1));
+});
+
+test('a play whose game stops answering on every try ends its own take, and the plays after it on the side still run on the one instance', { timeout: 60000 }, async (t) => {
+  answerRunTestScript((args) => (playOf(args) === 'crash' ? failedWith({ error: 'the step failed' }) : passed));
+  answerTool('ping', () => ({ success: true, mainThreadAnswered: playOf(toolCalls.findLast((call) => call.name === 'run_test_script').args) !== 'crash' }));
+  const { summary } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'crash', steps: ping }, { id: 'later', steps: ping }] }], ['--instances', '1']);
+
+  assert.deepEqual(summary.plays.map(({ play, status, tries }) => [play, status, tries]), [['crash', 'incomplete', 2], ['later', 'complete', 1]]);
+  assert.match(summary.plays[0].signature, /^the game stopped answering on this play again: /);
+});
+
+test('a repeated play whose game stops answering on every take ends those takes, and the plays after it on the side still run on the one instance', { timeout: 60000 }, async (t) => {
+  answerRunTestScript((args) => (playOf(args) === 'crash' ? failedWith({ error: 'the step failed' }) : passed));
+  answerTool('ping', () => ({ success: true, mainThreadAnswered: playOf(toolCalls.findLast((call) => call.name === 'run_test_script').args) !== 'crash' }));
+  const { summary } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'crash', steps: ping, repeat: 1 }, { id: 'later', steps: ping }] }], ['--instances', '1']);
+
+  assert.deepEqual(summary.plays.map(({ play, take, status, tries }) => [play, take, status, tries]), [['crash', 1, 'incomplete', 2], ['crash', 2, 'incomplete', 1], ['later', 1, 'complete', 1]]);
+  assert.deepEqual(summary.recoveries.map(({ retired }) => retired), [undefined, undefined, undefined]);
+});
+
+test('a recovery whose instance the two silences retired before it relaunched is counted with the others and says so', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => failedWith({ error: 'the step failed' }));
+  answerTool('ping', () => ({ success: true, mainThreadAnswered: false }));
+  const { summary } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] }]);
+
+  assert.equal(summary.counts.recoveries, summary.recoveries.length);
+  assert.deepEqual(summary.recoveries.map(({ launch, retired }) => ({ launch, retired })), [{ launch: 2, retired: undefined }, { launch: 3, retired: undefined }, { launch: null, retired: true }]);
+  assert.equal(summary.exit, 1);
+});
+
+test('a waiting instance stops its game when the only pending queues of its launch words are one it is barred from and one another instance holds', { timeout: 60000 }, async (t) => {
+  let silentOn = null;
+  const silenced = new Set();
+  answerRunTestScript((args) => {
+    const caller = callerOf();
+    if (args.script.includes(`${path.sep}head${path.sep}`)) {
+      silentOn ??= caller;
+      if (caller !== silentOn || silenced.has(playOf(args))) return passed;
+      silenced.add(playOf(args));
+      return failedWith({ error: 'the step failed' });
+    }
+    return until(() => silentOn !== null && toolCalls.some((call) => call.id === silentOn && call.name === 'stop_game' && call.args.remove !== true), t, null, 'the retired instance stopping its game')
+      .then(() => passed);
+  });
+  answerTool('ping', ({ id }) => ({ success: true, mainThreadAnswered: id !== silentOn }));
+  const { summary } = await runChecks(t, [{ check: 'c', plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] }], ['--instances', '2']);
+
+  assert.deepEqual(summary.plays.map(({ play, side, status }) => [play, side, status]), [['p', 'head', 'complete'], ['q', 'head', 'complete'], ['p', 'base', 'complete'], ['q', 'base', 'complete']]);
+});
+
+test('a side runs its plays that install no patches before those that do, a play that installs none on a fresh launch once the patch table changed, and a play that installs them does not', async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('execute_code', ({ args }) => {
+    if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: `${digestLine(270, 'a')}\n${JSON.stringify({ assemblies: [], modEntries: [] })}` };
+    if (args.code.includes(SCAN_MARK)) return { success: true, result: `${digestLine(1213, 'b')}\nunreadable another game binary (build id unmapped)` };
+    return undefined;
+  });
+  const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'h', steps: ping, frameRate: 30 }, { id: 'u', steps: ping }, { id: 'h2', steps: ping, frameRate: 30 }, { id: 'u2', steps: ping }] }]);
+
+  assert.deepEqual(toolCalls.filter((call) => call.name === 'run_test_script').map((call) => playOf(call.args)), ['u', 'u2', 'h', 'h2']);
+  assert.deepEqual(summary.plays.map((row) => row.play), ['h', 'u', 'h2', 'u2']);
+  assert.deepEqual((await launchesOf(out)).sort((a, b) => a.launch - b.launch).map((launch) => launch.reason), ['first', 'unpatch']);
+  const ranOn = async (play) => JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'plays', play, 'head', 'take1', 'try1', 'play.json'), 'utf8')).launch;
+  assert.deepEqual([await ranOn('u'), await ranOn('u2'), await ranOn('h'), await ranOn('h2')], [1, 2, 2, 2]);
+  assert.equal(summary.counts.unpatches, 1);
+});
+
+test('a side with a play that reads what earlier plays left keeps every play before it in file order around it and restarts no game before it', async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('execute_code', ({ args }) => {
+    if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: `${digestLine(270, 'a')}\n${JSON.stringify({ assemblies: [], modEntries: [] })}` };
+    if (args.code.includes(SCAN_MARK)) return { success: true, result: `${digestLine(1213, 'b')}\ntable ${(2 ** 22 - 1) * 8} 100 0` };
+    return undefined;
+  });
+  const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [
+    { id: 'h', steps: ping, frameRate: 30 }, { id: 'u', steps: ping }, { id: 'r', steps: ping, readsEarlierPlays: true }, { id: 'h2', steps: ping, frameRate: 30 }, { id: 'u2', steps: ping },
+  ] }]);
+
+  assert.deepEqual(toolCalls.filter((call) => call.name === 'run_test_script').map((call) => playOf(call.args)), ['u', 'h', 'r', 'u2', 'h2']);
+  assert.deepEqual(summary.plays.map((row) => row.play), ['h', 'u', 'r', 'h2', 'u2']);
+  const ranOn = async (play) => JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'plays', play, 'head', 'take1', 'try1', 'play.json'), 'utf8')).launch;
+  assert.deepEqual([await ranOn('u'), await ranOn('h'), await ranOn('r')], [1, 1, 1]);
+  assert.deepEqual((await launchesOf(out)).sort((a, b) => a.launch - b.launch).map((launch) => launch.reason), ['first', 'refresh', 'refresh']);
+});
+
+test('a side with a play that reads what earlier plays left still restarts a game another check patched before its first play', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('execute_code', ({ args }) => {
+    if (args.code.includes('LoadedBuilds.Read()')) return { success: true, result: `${digestLine(270, 'a')}\n${JSON.stringify({ assemblies: [], modEntries: [] })}` };
+    if (args.code.includes(SCAN_MARK)) return { success: true, result: `${digestLine(1213, 'b')}\nunreadable another game binary (build id unmapped)` };
+    return undefined;
+  });
+  const { out } = await runChecks(t, [
+    { check: 'a', sides: ['head'], plays: [{ id: 'h1', steps: ping, frameRate: 30 }, { id: 'h2', steps: ping, frameRate: 30 }, { id: 'h3', steps: ping, frameRate: 30 }] },
+    { check: 'b', sides: ['head'], plays: [{ id: 'u', steps: ping }, { id: 'r', steps: ping, readsEarlierPlays: true }] },
+  ]);
+
+  assert.deepEqual(toolCalls.filter((call) => call.name === 'run_test_script').map((call) => `${checkOf(call.args)}/${playOf(call.args)}`), ['a/h1', 'a/h2', 'a/h3', 'b/u', 'b/r']);
+  assert.deepEqual((await launchesOf(out)).sort((a, b) => a.launch - b.launch).map((launch) => launch.reason), ['first', 'unpatch']);
+  const ranOn = async (play) => JSON.parse(await fs.readFile(path.join(out, 'checks', 'b', 'plays', play, 'head', 'take1', 'try1', 'play.json'), 'utf8')).launch;
+  assert.deepEqual([await ranOn('u'), await ranOn('r')], [2, 2]);
+});
+
+test('a later take handed back to an instance whose launch has played another check reads the game before it runs', { timeout: 60000 }, async (t) => {
+  let silentOn = null;
+  answerRunTestScript((args) => {
+    if (checkOf(args) === 'a') {
+      if (takeOf(args) === '2') return passed;
+      silentOn ??= callerOf();
+      return { ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] };
+    }
+    if (playOf(args) !== 'q2') return passed;
+    return until(() => silentOn !== null && toolCalls.some((call) => call.id === silentOn && call.name === 'stop_game' && call.args.remove !== true), t, null, 'the retired instance stopping its game')
+      .then(() => passed);
+  });
+  answerTool('ping', ({ id }) => ({ success: true, mainThreadAnswered: id !== silentOn }));
+  const { summary } = await runChecks(t, [
+    { check: 'a', sides: ['head'], plays: [{ id: 'o', steps: ping }, { id: 'p', steps: ping, repeat: 1 }] },
+    { check: 'b', sides: ['head'], plays: [{ id: 'q1', steps: ping }, { id: 'q2', steps: ping }] },
+  ], ['--instances', '2']);
+
+  assert.deepEqual(summary.plays.map((row) => [row.check, row.play, row.take, row.status]), [['a', 'o', 1, 'complete'], ['a', 'p', 1, 'complete'], ['a', 'p', 2, 'complete'], ['b', 'q1', 1, 'complete'], ['b', 'q2', 1, 'complete']]);
+  const other = toolCalls.find((call) => call.name === 'run_test_script' && checkOf(call.args) === 'b').id;
+  const reads = toolCalls.filter((call) => call.id === other && (call.name === 'run_test_script' || (call.name === 'execute_code' && call.args.code.includes(SCAN_MARK))))
+    .map((call) => (call.name === 'execute_code' ? 'read' : `${checkOf(call.args)}/${playOf(call.args)} take${takeOf(call.args)}`));
+  assert.deepEqual(reads, ['b/q1 take1', 'read', 'b/q2 take1', 'read', 'a/p take2']);
 });
