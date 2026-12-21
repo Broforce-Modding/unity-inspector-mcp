@@ -60,7 +60,7 @@
     public const string TypeIndexSlot = "UnityInspector.ReadPath.TypeIndex";
     public const string AssemblyTypesSlot = "UnityInspector.AssemblyTypes";
     private static readonly Dictionary<System.Reflection.Assembly, string> assemblyNames = new Dictionary<System.Reflection.Assembly, string>();
-    private static readonly string[] PresetKinds = { "hero", "special", "melee", "passive", "customObject" };
+    private static readonly string[] PresetKinds = { "hero", "special", "melee", "passive" };
     private const string HeldAudioSlot = "UnityInspector.HeldAudio.Resident";
     private static readonly string[] HeldAudioReads = { "get_isPlaying", "get_time", "get_timeSamples" };
     private static Dictionary<Type, UnityEngine.Object[]> batch;
@@ -375,6 +375,8 @@
                 if (chain.Length < 2) throw Fail(name, of, path, "a presets path is kind.preset, then the preset's fields; the kinds are " + string.Join(", ", PresetKinds));
                 string kind = chain[0].Name;
                 if (Array.IndexOf(PresetKinds, kind) < 0) throw Fail(name, of, path, "no preset kind \"" + kind + "\"; the kinds are " + string.Join(", ", PresetKinds));
+                if (chain[1].Tail != null) throw Fail(name, of, path, "a preset is named in full, as a segment or a key [\"name\"], never by a tail key such as " + chain[1].Name);
+                string preset = chain[1].Keyed ? chain[1].Key : chain[1].Name;
                 string kindName = char.ToUpperInvariant(kind[0]) + kind.Substring(1);
                 System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
                 System.Reflection.MethodInfo getter = manager.GetMethod("Get" + kindName + "Preset", flags, null, new[] { typeof(string) }, null);
@@ -386,7 +388,6 @@
                 il.Emit(System.Reflection.Emit.OpCodes.Call, getter);
                 il.Emit(System.Reflection.Emit.OpCodes.Ret);
                 Func<object, object> lookup = (Func<object, object>)call.CreateDelegate(typeof(Func<object, object>));
-                string preset = chain[1].Name;
                 Type presetType = lookup(preset) as Type;
                 if (presetType == null)
                 {
@@ -394,12 +395,16 @@
                     try
                     {
                         object registry = kind == "hero" ? manager.GetProperty("heroesPreset", flags).GetValue(null, null)
-                            : kind == "customObject" ? manager.GetProperty("customObjectsPreset", flags).GetValue(null, null)
                             : manager.GetMethod("GetAll" + kindName + "Presets", flags).Invoke(null, null);
                         foreach (object pair in (System.Collections.IEnumerable)registry) names.Add(((KeyValuePair<string, Type>)pair).Key);
                     }
                     catch (Exception)
                     {
+                    }
+                    string[] qualified = preset.IndexOf(':') >= 0 ? new string[0] : names.Where(key => key.EndsWith(":" + preset, StringComparison.Ordinal)).OrderBy(key => key, StringComparer.Ordinal).ToArray();
+                    if (qualified.Length > 1)
+                    {
+                        throw Fail(name, of, path, qualified.Length + " mods have a " + kind + " preset named \"" + preset + "\", so BroMakerLib finds none by that name; name one in full: " + string.Join(", ", qualified));
                     }
                     throw Fail(name, of, path, "no " + kind + " preset named \"" + preset + "\"; closest: " + string.Join(", ", Closest(names, preset)));
                 }
@@ -411,9 +416,9 @@
                 }
                 else
                 {
-                    if (kind == "hero" || kind == "customObject")
+                    if (kind == "hero")
                     {
-                        throw Fail(name, of, path, "a " + kind + " preset is a component type, so it has no fields to read here; read them on a live object through bro or find:");
+                        throw Fail(name, of, path, "a hero preset is a component type, so it has no fields to read here; read them on a live object through bro or find:");
                     }
                     try
                     {
