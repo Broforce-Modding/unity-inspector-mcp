@@ -12,6 +12,6 @@ paths:
 - Keep `serve` and `check` refusing an unusable session id before starting anything.
 - Keep `serve` and `check` calling `useOwnTempDir()` before they start any process. Never delete the folder it sets, and keep nothing in it that must outlive 7 days untouched.
 - Keep `check` running the code copy's `checkCommand()`, never the checkout's but to refuse an unusable session id.
-- Pass `uncutReplies` to `startGameServer()` only from the check runner; keep every other start deleting `UNITY_INSPECTOR_UNCUT_REPLIES` from the wrapper's environment.
+- Pass `uncutReplies` and `keepInstance` to `startGameServer()` only from the check runner; keep every other start deleting `UNITY_INSPECTOR_UNCUT_REPLIES` from the wrapper's environment.
 - Keep `serve` and `check` ending as on SIGHUP once the process that started them is gone, unless `game.js` leads its own process group.
 - Keep `call`, `stop`, `serve` and `tools`' exit statuses: 0 success; 1 a tool or server error, or a cancel; 2 a usage error, or no answer from the server.

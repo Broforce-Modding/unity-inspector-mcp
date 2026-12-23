@@ -30,6 +30,7 @@ const OLD_LOG_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const OLD_LOG_DIRS = process.platform === 'win32' ? [path.dirname(LOG_FILE)] : [path.dirname(LOG_FILE), '/tmp'];
 const OWN_INSTANCE_FLAG = '--own-instance';
 const OWN_INSTANCE = process.argv[2] === OWN_INSTANCE_FLAG;
+const KEEP_INSTANCE = process.argv[3] === '--keep-instance';
 const ID_FD_ENV = 'UNITY_INSPECTOR_MCP_ID_FD';
 const OWN_CLAIM_FILE = path.join(path.dirname(LOG_FILE), `mcp-wrapper-${process.pid}.claim`);
 // Where instances live is the launcher's to report and the server's to ask for; this wrapper is
@@ -765,7 +766,7 @@ async function removeServerFiles(id, since) {
 
 const leaveServerFiles = (id, why, since) => log(`Left the server files of instance ${id}: ${why}, ${since()}`);
 
-async function reapOwnInstance({ id, owner }, claimFile) {
+async function reapOwnInstance({ id, owner, keep }, claimFile) {
   const config = instanceConfig({ ...process.env, [INSTANCE_ID_ENV]: id });
 
   while (stillRunning(owner)) await delay(WRAPPER_POLL_MS);
@@ -802,7 +803,7 @@ async function reapOwnInstance({ id, owner }, claimFile) {
     leaveServerFiles(id, 'the launcher did not stop it cleanly', since);
     return;
   }
-  if (!runInstanceCommand(config, config.removeArgs, REMOVE_WORDS, since)) {
+  if (!keep && !runInstanceCommand(config, config.removeArgs, REMOVE_WORDS, since)) {
     leaveServerFiles(id, 'the launcher did not remove it cleanly', since);
     return;
   }
@@ -828,7 +829,7 @@ function handOverInstanceId() {
 }
 
 function startOwnReaper() {
-  const job = { id: ownInstanceId, owner: ownIdentity() };
+  const job = { id: ownInstanceId, owner: ownIdentity(), keep: KEEP_INSTANCE };
   // A cancel can kill every process in the caller's cgroup; a transient scope from the user's service manager is outside it
   const ownUnit = process.platform === 'linux' && !process.env.UNITY_INSPECTOR_TEST
     && spawnSync('systemd-run', [...OWN_UNIT_ARGS, '--', 'true'], { stdio: 'ignore', timeout: OWN_UNIT_PROBE_MS }).status === 0;

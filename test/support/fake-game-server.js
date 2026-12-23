@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { appendFileSync, existsSync, writeFileSync } from 'fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
 import { register } from 'node:module';
 import os from 'os';
@@ -83,6 +83,17 @@ export async function startGameServer(options = {}, codeRoot) {
   record({ start: id, code });
   let next = 1;
   const dir = path.join(root, id);
+  let seq = 0;
+  let running = null;
+  const endLaunch = () => {
+    const archive = path.join(dir, 'launches', String(running));
+    if (running !== null && !existsSync(archive)) {
+      mkdirSync(archive, { recursive: true });
+      for (const log of ['Player.log', 'Log.txt', 'launch.log', 'host-launch.log']) writeFileSync(path.join(archive, log), '');
+      writeFileSync(path.join(archive, 'ended'), `${JSON.stringify({ endedAt: new Date().toISOString(), how: 'stop', logs: 'copied' })}\n`);
+    }
+    running = null;
+  };
   const server = {
     id,
     state: startState?.({ id, dir }) ?? { instance: { root: dir } },
@@ -92,14 +103,18 @@ export async function startGameServer(options = {}, codeRoot) {
       const given = answers.get(name)?.({ args, id, dir });
       const reply = name === 'run_test_script' ? runScript(args) : given ?? (ANSWERS[name] ?? (() => ({})))(id);
       const answer = Promise.resolve(reply).then((value) => {
+        if (value instanceof Error) return { error: { message: value.message } };
+        if (name === 'launch_game' && (args.restart || value.success)) endLaunch();
+        if (name === 'launch_game' && value.success) running = seq = value.instance?.seq ?? seq + 1;
+        if (name === 'stop_game' && value.success) endLaunch();
         const changed = controlDir() === null || !existsSync(path.join(controlDir(), 'guard-code')) ? [] : changedSince(serverCodeFiles(code), startedAt, code);
         const notices = changed.length === 0 ? [] : [{ type: 'text', text: `${STALE_CODE_NOTICE_START} (${changed.join(', ')})` }];
         return { result: { content: [{ type: 'text', text: JSON.stringify(value) }, ...notices] } };
       });
       const point = name === 'run_test_script' ? 'take' : name === 'stop_game' && args?.remove === true ? 'remove' : null;
-      if (point === null || !holds(point)) return { id: next++, answered: answer, cancel() {} };
       let cancel;
       const canceled = new Promise((resolve) => { cancel = () => resolve(null); });
+      if (point === null || !holds(point)) return { id: next++, answered: Promise.race([answer, canceled]), cancel };
       return { id: next++, answered: held(point, canceled).then((value) => (value === null ? null : answer)), cancel };
     },
     end: async () => {

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 
 import { writeStubLauncher } from './support/stub-launcher.js';
 import { until } from './support/until.js';
+import { startGameServer } from '../lib/game-server.js';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const isLinux = process.platform === 'linux';
@@ -187,7 +188,13 @@ function signalEveryProcess(rootPid, signal) {
   return pids;
 }
 
-test('a check run whose every process gets SIGTERM at once mid-launch stops and removes its instance through its own server before ending it', { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
+function assertStoppedAndKept(run, id, calls) {
+  assert.ok(calls.includes(`instance ${id} stop`) && !calls.includes(`instance ${id} remove`), `${calls.join(' | ')}\n${run.stderr()}`);
+  assert.doesNotMatch(run.stderr(), /, try \d of \d: |Ending instance .* failed/, 'its own server never answered the stop');
+  assert.match(run.stderr(), new RegExp(`instance ${id} is kept, since the logs of launch 1 were not all copied`));
+}
+
+test('a check run whose every process gets SIGTERM at once mid-launch stops its instance through its own server before ending it, and keeps the logs of the launch it cut off', { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
   const run = await shellRun(t, (dir) => [
     process.execPath, path.join(REPO, 'game.js'), 'check', path.join(dir, 'c.check.json'), '--out', path.join(dir, 'out'),
   ], (dir) => ({
@@ -205,11 +212,9 @@ test('a check run whose every process gets SIGTERM at once mid-launch stops and 
   const signaled = signalEveryProcess(run.shell.pid, 'SIGTERM');
   assert.ok(signaled.length >= 5, `the run's processes were not all found: ${signaled.join(' ')}`);
 
-  await until(() => /The check run |Ending instance .* failed/.test(run.stderr()), t, null, 'the run ending its instance');
-  assert.doesNotMatch(run.stderr(), /Ending instance .* failed/);
   await until(run.closed, t, null, 'the end of game.js check');
   const calls = await run.launcherCalls();
-  assert.ok(calls.includes(`instance ${id} stop`) && calls.includes(`instance ${id} remove`), `${calls.join(' | ')}\n${run.stderr()}`);
+  assertStoppedAndKept(run, id, calls);
   const summary = JSON.parse(await fs.readFile(path.join(run.dir, 'out', 'summary.json'), 'utf8'));
   assert.equal(summary.status, 'canceled', run.stderr());
 });
@@ -249,7 +254,7 @@ test('a check run started through a nix-shell-like shell launches its game when 
   process.kill(-run.shell.pid, 'SIGTERM');
   await until(run.closed, t, null, 'the end of game.js check');
   const calls = await run.launcherCalls();
-  assert.ok(calls.includes(`instance ${id} stop`) && calls.includes(`instance ${id} remove`), `${calls.join(' | ')}\n${run.stderr()}`);
+  assertStoppedAndKept(run, id, calls);
 });
 
 test('a check run started through a nix-shell-like shell reads its leftovers when the shell deletes its temp dir while the residue read runs', { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
@@ -300,6 +305,46 @@ test('the reaper of wrapper.js stops and removes its instance when the temp dir 
   assert.match(await wrapperLog(), new RegExp(`Removed the server files of instance ${id}`));
   const calls = (await fs.readFile(path.join(root, 'calls.log'), 'utf8')).split('\n');
   assert.ok(calls.includes(`instance ${id} stop`) && calls.includes(`instance ${id} remove`), calls.join(' | '));
+});
+
+async function endedServer(t, options) {
+  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'check-signals-')));
+  const saved = { ...process.env };
+  t.after(async () => {
+    for (const name of Object.keys(process.env)) if (!Object.hasOwn(saved, name)) delete process.env[name];
+    Object.assign(process.env, saved);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const root = path.join(dir, 'instances');
+  await fs.mkdir(root);
+  Object.assign(process.env, {
+    XDG_STATE_HOME: path.join(dir, 'state'),
+    STUB_INSTANCES_ROOT: root,
+    CLAUDE_SESSION_ID: 'ended-server-session',
+    BROFORCE_INSTANCE_CMD: await writeStubLauncher(path.join(dir, 'bin'), root),
+    UNITY_INSPECTOR_MCP_CHILD: path.join(REPO, 'test', 'support', 'fenced-server.js'),
+    UNITY_INSPECTOR_MCP_WRAPPER_LOG: path.join(dir, 'wrapper.log'),
+  });
+  const { server, error } = await startGameServer(options);
+  assert.equal(error, undefined);
+  const launches = path.join(root, server.id, 'launches', '1');
+  await fs.mkdir(launches, { recursive: true });
+  await server.end();
+  await until(async () => /the server files/.test(await fs.readFile(path.join(dir, 'wrapper.log'), 'utf8')), t, null, 'the reaper ending');
+  const calls = (await fs.readFile(path.join(root, 'calls.log'), 'utf8')).split('\n').filter((call) => call.startsWith(`instance ${server.id} `));
+  return { server, launches, calls: calls.map((call) => call.split(' ')[2]) };
+}
+
+test("the reaper of a check run's server stops its instance and leaves its directory", { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
+  const { calls, launches } = await endedServer(t, { keepInstance: true });
+  assert.deepEqual(calls, ['stop']);
+  assert.ok(existsSync(launches), "the launch's archive is gone");
+});
+
+test('a request to a game server whose wrapper has exited is answered null', { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
+  const { server } = await endedServer(t);
+  const pending = new Promise((resolve) => { setTimeout(() => resolve('pending'), 1000); });
+  assert.equal(await Promise.race([server.request('tools/call', { name: 'ping', arguments: {} }).answered, pending]), null);
 });
 
 async function startServe(t) {

@@ -18,7 +18,7 @@ async function archiveOf(t, { logs, files }) {
   for (const [name, text] of Object.entries(files)) await fs.writeFile(path.join(archive, name), text);
   await fs.writeFile(path.join(archive, 'ended'), `${JSON.stringify({ endedAt: '2026-12-05T23:27:40.000Z', how: 'stop', logs })}\n`);
   const results = path.join(root, 'results');
-  return { instanceDir: path.join(root, 'instance'), seq: 1, destDir: path.join(results, 'launches', '1', 'logs'), resultsRoot: results, placed: false };
+  return { instanceDir: path.join(root, 'instance'), seq: 1, destDir: path.join(results, 'launches', '1', 'logs'), resultsRoot: results, placed: false, stoppedAt: Date.now() };
 }
 
 test("a launch's missing Log.txt is accounted missing", async (t) => {

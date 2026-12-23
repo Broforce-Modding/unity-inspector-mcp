@@ -885,7 +885,7 @@ function watchedSpawns(t) {
 }
 
 // The game is up once the launch's script wrote the marker; a look after the spawn waits for it, since a loaded host starts sh late
-const gameOnceLaunched = (t, marker) => {
+const gameOnceLaunched = (t, marker, extra = { 801: { ...FAKE_GAME, cwd: '/home/x/.steam/Broforce', startTicks: 200 } }) => {
   const before = lastSpawnOptions();
   setProcReader(conditionalProcReader({}, {
     when: async () => {
@@ -893,7 +893,7 @@ const gameOnceLaunched = (t, marker) => {
       await until(() => existsSync(marker), t).catch(() => {});
       return existsSync(marker);
     },
-    extra: { 801: { ...FAKE_GAME, cwd: '/home/x/.steam/Broforce', startTicks: 200 } },
+    extra,
   }));
 };
 
@@ -1116,7 +1116,8 @@ test('a launch waits for the prefix\'s wineserver before it writes, and past the
   assert.ok(Date.now() - started >= 300);
   assert.match(payload.note, /still held the Proton prefix/);
   assert.match(payload.note, /may be lost/);
-  assert.ok((await fs.readFile(copy, 'utf8')).includes('"winhttp"="native,builtin"'), 'written anyway');
+  const held = async () => (await fs.readFile(copy, 'utf8').catch(() => '')).includes('"winhttp"="native,builtin"');
+  await until(held, t, null, 'the override in the prefix Steam was started on');
 });
 
 test('a refused launch names its own settings, once, and stops nothing', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -1220,7 +1221,8 @@ test('a Flatpak launch whose wrapper read the file leaves it alone: with the gam
   assert.equal(await fs.readFile(f.file, 'utf8'), '\n');
 
   await fs.rm(marker);
-  noGame();
+  // No game this time, but the look still waits for the script, or the launch can withdraw what it has not read yet
+  gameOnceLaunched(t, marker, {});
   const gone = JSON.parse(textOf(await launch(t, {})));
   assert.equal(gone.state, 'no-process', gone.message);
   assert.doesNotMatch(gone.message, /withdrawn/, 'the wrapper had read the arguments, so the game did start with them');

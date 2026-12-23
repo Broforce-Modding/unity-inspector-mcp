@@ -2,7 +2,7 @@ import './support/session.js';
 import { answerRunTestScript, answerStartState, answerTool, serverStarts, toolCalls } from './support/fake-game-server.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'fs';
+import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -12,6 +12,7 @@ import { until } from './support/until.js';
 process.env.CLAUDE_SESSION_ID = 'check-test-session';
 const { checkCommand } = await import('../lib/check/command.js');
 const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
+const { setEndedWait } = await import('../lib/check/archive.js');
 const { judgeIdentity } = await import('../lib/check/identity.js');
 
 const { SCAN_MARK } = await import('../lib/check/runner.js');
@@ -21,6 +22,8 @@ const playOf = (args) => /[/\\]plays[/\\]([^/\\]+)[/\\]/.exec(args.script)[1];
 const passed = { success: true, passed: true, totalSteps: 1, successfulSteps: 1, results: [{ step: 1, command: 'ping', success: true, result: 5 }] };
 const failedWith = (step) => ({ success: true, passed: false, totalSteps: 1, successfulSteps: 0, results: [{ step: 1, command: 'execute_code', success: false, ...step }] });
 const REFUSAL = 'Nothing was run, since the clip cannot be recorded: a still is wider than the screen';
+
+let logged = '';
 
 async function runChecks(t, checks, flags = []) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-runner-'));
@@ -32,7 +35,11 @@ async function runChecks(t, checks, flags = []) {
   }
   const out = path.join(dir, 'out');
   const write = process.stderr.write;
-  process.stderr.write = () => true;
+  logged = '';
+  process.stderr.write = (text) => {
+    logged += text;
+    return true;
+  };
   try {
     await checkCommand([...files, '--out', out, ...flags]);
   } finally {
@@ -126,7 +133,7 @@ test("a failed identity check's note reads the whole log read from a server star
   answerTool('read_log', () => ({ success: true, content }));
   const { out } = await runCheck(t, [{ id: 'p', steps: [{ command: 'ping' }] }]);
 
-  assert.ok(serverStarts.length > 0 && serverStarts.every((options) => options.uncutReplies === true), JSON.stringify(serverStarts));
+  assert.ok(serverStarts.length > 0 && serverStarts.every((options) => options.uncutReplies === true && options.keepInstance === true), JSON.stringify(serverStarts));
 
   const identity = JSON.parse(await fs.readFile(path.join(out, 'launches', '1', 'identity.json'), 'utf8'));
   assert.deepEqual(identity.mismatches.map(({ file, problem }) => ({ file, problem })), [
@@ -473,4 +480,216 @@ test('a later take handed back to an instance whose launch has played another ch
   const reads = toolCalls.filter((call) => call.id === other && (call.name === 'run_test_script' || (call.name === 'execute_code' && call.args.code.includes(SCAN_MARK))))
     .map((call) => (call.name === 'execute_code' ? 'read' : `${checkOf(call.args)}/${playOf(call.args)} take${takeOf(call.args)}`));
   assert.deepEqual(reads, ['b/q1 take1', 'read', 'b/q2 take1', 'read', 'a/p take2']);
+});
+
+const numberedLaunch = (seq = 1) => ({ success: true, instance: { seq } });
+const stopsWith = (answer) => answerTool('stop_game', (call) => (call.args.remove ? { success: true, removed: true } : answer(call)));
+const launcherLines = '[2026-01-01 00:00:00] launch: requested\n';
+const logsOf = (n) => [`launch ${n}\n`, `launch ${n}\n`, `${launcherLines}launch ${n}\n`];
+const writeArchive = (dir, seq, logs = 'copied') => {
+  const archive = path.join(dir, 'launches', String(seq));
+  mkdirSync(archive, { recursive: true });
+  const [player, umm, output] = logsOf(seq);
+  for (const [name, text] of Object.entries({ 'Player.log': player, 'Log.txt': umm, 'launch.log': output, 'host-launch.log': output })) writeFileSync(path.join(archive, name), text);
+  if (logs !== null) writeFileSync(path.join(archive, 'ended'), `${JSON.stringify({ endedAt: new Date().toISOString(), how: 'stop', logs })}\n`);
+};
+const headCheck = [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }];
+const stopCalls = () => toolCalls.filter((call) => call.name === 'stop_game').map((call) => JSON.stringify(call.args));
+const accountingOf = async (out, n) => JSON.parse(await fs.readFile(path.join(out, 'launches', String(n), 'accounting.json'), 'utf8'));
+const copiedLogs = async (out, n) => Promise.all(Object.values((await accountingOf(out, n)).logs).map((log) => (log.path ? fs.readFile(path.join(out, log.path), 'utf8') : log)));
+
+test("a run's last stop that fails once is sent again, and its instance is removed once the launch's logs are copied", { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => numberedLaunch());
+  let stops = 0;
+  stopsWith(({ dir }) => {
+    if (++stops === 1) return { success: false, message: 'the stop timed out' };
+    writeArchive(dir, 1);
+    return { success: true };
+  });
+  const { out } = await runChecks(t, headCheck);
+
+  assert.deepEqual(stopCalls(), ['{}', '{}', '{"remove":true}']);
+  assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
+});
+
+const assertKept = async ({ summary, out }, launches, status = 'failed') => {
+  assert.ok(!stopCalls().includes('{"remove":true}'), stopCalls().join(' '));
+  assert.equal(summary.status, status);
+  assert.equal(summary.accounting.ok, false);
+  assert.equal(JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8')).ok, false);
+  const { id } = toolCalls[0];
+  assert.match(logged, new RegExp(`afterRun verdict is not ok: .*instance ${id} is kept, since the logs of launch ${launches} were not all copied; \\S+${id} still holds`));
+};
+
+test("a run whose last stop fails every time keeps its instance, names it and waits for no archive", { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => numberedLaunch());
+  stopsWith(() => ({ success: false, message: 'the stop timed out' }));
+  const run = await runChecks(t, headCheck);
+
+  assert.deepEqual(stopCalls(), ['{}', '{}', '{}']);
+  await assertKept(run, '1');
+});
+
+test("a run whose server errors at its last stop fails its accounting and keeps its instance", { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => numberedLaunch());
+  stopsWith(() => new Error('the server process exited before answering this request'));
+  await assertKept(await runChecks(t, headCheck), '1');
+});
+
+test('an instance whose stopped launch has no valid ended, or a missing or cut log, is removed neither for other launch words nor at the end', { timeout: 60000 }, async (t) => {
+  setEndedWait(100);
+  t.after(() => setEndedWait());
+  for (const logs of [null, 'missing:umm', 'cut:player']) {
+    answerRunTestScript(() => passed);
+    answerTool('launch_game', () => numberedLaunch());
+    stopsWith(({ dir }) => {
+      writeArchive(dir, 1, logs);
+      return { success: true };
+    });
+    const run = await runChecks(t, [...headCheck, { check: 'd', sides: ['head'], launch: { args: '--seed w' }, plays: [{ id: 'p', steps: ping }] }]);
+
+    await assertKept(run, '1');
+    const [, other] = run.summary.plays;
+    assert.equal(other.status, 'not run', logs);
+    assert.match(other.reason, /could not be removed to launch with other launch words: .*the logs of launch 1 were not all copied/);
+  }
+});
+
+const cancelLaunch = (t, leaveLogs) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => {
+    setImmediate(() => process.emit('SIGHUP', 'SIGHUP'));
+    return new Promise(() => {});
+  });
+  stopsWith(async ({ dir }) => {
+    await until(() => logged.includes('launch 1 failed'), t, null, 'the canceled launch being recorded');
+    leaveLogs(dir);
+    return { success: true };
+  });
+  return runChecks(t, headCheck);
+};
+
+test('a launch canceled mid-call whose archive appears at the stop has its logs copied and accounted before its instance is removed', { timeout: 60000 }, async (t) => {
+  const { summary, out } = await cancelLaunch(t, (dir) => writeArchive(dir, 1));
+
+  assert.equal(summary.status, 'canceled');
+  assert.equal(stopCalls().at(-1), '{"remove":true}');
+  assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
+  assert.equal((await launchesOf(out))[0].seq, 1);
+});
+
+const LIVE_LOGS = ['home/unity3d/Free Lives/Broforce/Player.log', 'profile/UMM/Core/Log.txt', 'launch.log'];
+const writeLive = (dir, texts = logsOf(1)) => {
+  for (const [at, text] of texts.entries()) {
+    if (text === null) continue;
+    mkdirSync(path.dirname(path.join(dir, LIVE_LOGS[at])), { recursive: true });
+    writeFileSync(path.join(dir, LIVE_LOGS[at]), text);
+  }
+};
+
+test('a launch canceled mid-call whose stop brings its live logs home and no archive has them copied and accounted before its instance is removed', { timeout: 60000 }, async (t) => {
+  const { out } = await cancelLaunch(t, writeLive);
+
+  assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
+  assert.equal(stopCalls().at(-1), '{"remove":true}');
+});
+
+const [player, umm, output] = logsOf(1);
+for (const [lacks, texts] of [
+  ['Log.txt', [player, null, output]],
+  ['Player.log and Log.txt', [null, null, launcherLines]],
+  ['game output', [player, umm, launcherLines]],
+]) {
+  test(`a launch canceled mid-call whose stop brings home no ${lacks} has the live logs that came copied and keeps its instance`, { timeout: 60000 }, async (t) => {
+    const run = await cancelLaunch(t, (dir) => writeLive(dir, texts));
+
+    await assertKept(run, '1', 'canceled');
+    assert.deepEqual(await copiedLogs(run.out, 1), texts.map((text) => (text === null || text === launcherLines ? 'missing' : text)));
+    assert.equal(await fs.readFile(path.join(run.out, 'launches', '1', 'logs', 'launch.log'), 'utf8'), texts[2]);
+  });
+}
+
+test("a failed launch's live logs are in the run folder before the next launch on its instance clears them", { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  let launches = 0;
+  answerTool('launch_game', ({ dir }) => {
+    if (++launches === 1) return { success: false, state: 'no-port', message: 'no port was written' };
+    for (const log of LIVE_LOGS) rmSync(path.join(dir, log));
+    return numberedLaunch(2);
+  });
+  stopsWith(({ dir }) => {
+    if (launches === 1) writeLive(dir);
+    else writeArchive(dir, 2);
+    return { success: true };
+  });
+  const { out } = await runCheck(t, [{ id: 'p', steps: ping }]);
+
+  for (const n of [1, 2]) assert.deepEqual(await copiedLogs(out, n), logsOf(n));
+  assert.deepEqual(stopCalls(), ['{}', '{}', '{"remove":true}']);
+});
+
+test("a restart that started nothing, canceled or unable to stop the game, is not accounted the last game's live logs", { timeout: 60000 }, async (t) => {
+  for (const [live, restarted] of [
+    [`${output}[2026-01-01 00:01:00] stop: done\n`, () => {
+      setImmediate(() => process.emit('SIGHUP', 'SIGHUP'));
+      return new Promise(() => {});
+    }],
+    ['the newest part of launch 1\'s output\n', () => ({ success: false, state: 'stop-failed', message: 'the game could not be stopped' })],
+  ]) {
+    answerRunTestScript(() => ({ ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] }));
+    answerTool('launch_game', ({ args }) => (args.restart ? restarted() : numberedLaunch()));
+    stopsWith(({ dir }) => {
+      writeArchive(dir, 1);
+      writeLive(dir, [player, umm, live]);
+      return { success: true };
+    });
+    const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] }]);
+
+    assert.equal((await launchesOf(out)).length, 2, live);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8')).launches, [1], live);
+    assert.equal(stopCalls().at(-1), '{"remove":true}', live);
+  }
+});
+
+test('two launches whose games one stop ends each get their own archive', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => ({ ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] }));
+  answerTool('launch_game', ({ args }) => (args.restart ? { success: false, state: 'no-port', message: 'no port was written' } : numberedLaunch()));
+  stopsWith(({ dir }) => {
+    writeArchive(dir, 1);
+    writeArchive(dir, 2);
+    return { success: true };
+  });
+  const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }, { id: 'q', steps: ping }] }]);
+
+  for (const n of [1, 2]) assert.deepEqual(await copiedLogs(out, n), logsOf(n));
+  assert.deepEqual(stopCalls(), ['{}', '{"remove":true}']);
+});
+
+test('a launch that failed with its game already dead is stopped before its logs are read', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => ({ success: false, state: 'no-process', message: 'the game exited', instance: { seq: 1 } }));
+  stopsWith(({ dir }) => {
+    writeArchive(dir, 1);
+    return { success: true };
+  });
+  const { out } = await runChecks(t, headCheck);
+
+  assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
+});
+
+test('a launch whose call the server errored on is stopped and has its logs copied before its instance is removed', { timeout: 60000 }, async (t) => {
+  answerRunTestScript(() => passed);
+  answerTool('launch_game', () => new Error('the server process exited before answering this request'));
+  stopsWith(({ dir }) => {
+    writeArchive(dir, 1);
+    return { success: true };
+  });
+  const { summary, out } = await runChecks(t, headCheck);
+
+  assert.equal(summary.status, 'failed');
+  assert.deepEqual(stopCalls(), ['{}', '{"remove":true}']);
+  assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
 });
