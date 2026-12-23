@@ -1,6 +1,7 @@
 ---
 paths:
   - "index.js"
+  - "lib/tool-definitions.js"
   - "scripts/**"
   - "test/tool*"
 ---
@@ -27,7 +28,7 @@ paths:
 
 Prefer a library script under `scripts/csharp/` to a new tool for a one-off procedure.
 
-1. Declare every argument the `case` reads in the tool's `inputSchema.properties`, with the `type` the mod reads it as (`integer` for an int).
+1. Declare every argument the `case` reads in the tool's `inputSchema.properties` (`lib/tool-definitions.js`), with the `type` the mod reads it as (`integer` for an int).
 2. Add its `case` to `handleToolCall()`'s switch: game access is `await unityClient.sendCommand("method_name", params)`, and a flag that picks a different mod command goes in `toolCommand()`.
 3. Add the matching handler to the Unity Inspector Mod's message handler, reading numbers and booleans through its `ReadInt`, `ReadLong`, `ReadFloat` and `ReadBool`.
 

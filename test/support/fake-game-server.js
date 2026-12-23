@@ -97,11 +97,11 @@ export async function startGameServer(options = {}, codeRoot) {
   const server = {
     id,
     state: startState?.({ id, dir }) ?? { instance: { root: dir } },
-    request(method, { name, arguments: args }) {
+    request(method, { name, arguments: args, _meta: meta }) {
       toolCalls.push({ id, name, args });
       record({ id, name, args });
       const given = answers.get(name)?.({ args, id, dir });
-      const reply = name === 'run_test_script' ? runScript(args) : given ?? (ANSWERS[name] ?? (() => ({})))(id);
+      const reply = name === 'run_test_script' ? runScript(args, meta) : given ?? (ANSWERS[name] ?? (() => ({})))(id);
       const answer = Promise.resolve(reply).then((value) => {
         if (value instanceof Error) return { error: { message: value.message } };
         if (name === 'launch_game' && (args.restart || value.success)) endLaunch();

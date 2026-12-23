@@ -491,7 +491,7 @@ test('the shipped test scripts are well formed', async () => {
 });
 
 import { CSHARP_SCRIPTS_DIR, NODE_ONLY_TOOLS, listCSharpScripts } from '../lib/script-library.js';
-import { toolArguments } from '../index.js';
+import { toolArguments } from '../lib/tool-definitions.js';
 
 async function scratchDir(t, files = {}) {
   const { mkdtemp, mkdir, writeFile, rm, realpath } = await import('fs/promises');

@@ -57,7 +57,7 @@ Use to run test scripts on more than one build, and to show a change to a bro, a
 ### Acting on a condition
 
 1. In a held play, wait with a `waitFor` step wherever a state marks the moment, not a fixed `wait` or an `until` poll.
-2. Size a `cond: "ready"` wait's `within` above 139 frames. To act on the bro's first possible frame, wait on `bro.enabled == true` after a load or `bro.health > 0` after a death.
+2. Size a `cond: "ready"` wait's `within` above 139 frames at 30 frames a second, scaled by the play's `frameRate`. To act on the bro's first possible frame, wait on `bro.enabled == true` after a load or `bro.health > 0` after a death.
 3. Wait for the bro at rest with `cond: "rest"`, never your own test of `xI` or `actionState`.
 4. When the moment is one member passing another, give the leaf's `value` as a member `{of, path}`, never a value saved before the step.
 5. When a hold or a pause inside one plan ends on a state, give that plan step a `cond`, or the plan an `until`; never split the plan around `waitFor` steps or press from C#.

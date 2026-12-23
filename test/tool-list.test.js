@@ -468,7 +468,7 @@ test('the tool list stays within its size limits on Linux and Windows', async (t
 });
 
 test('the argument check reads the same schemas the tool list carries', async () => {
-  const { toolArguments } = await import('../index.js');
+  const { toolArguments } = await import('../lib/tool-definitions.js');
   const tools = await buildToolList();
   assert.deepEqual(
     [...toolArguments()].sort(),

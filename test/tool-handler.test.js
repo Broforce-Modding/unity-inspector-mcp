@@ -27,7 +27,8 @@ const stub = await startStubServer((request, socket) => {
 // The module-level client reads the port once at import, so the stub has to be listening before index.js loads
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, toolArguments, unityClient } = await import('../index.js');
+const { handleToolCall, unityClient } = await import('../index.js');
+const { toolArguments } = await import('../lib/tool-definitions.js');
 
 after(() => stub.close());
 

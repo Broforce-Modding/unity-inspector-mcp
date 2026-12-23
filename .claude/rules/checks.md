@@ -17,6 +17,7 @@ paths:
 - Start no play on a launch until `launch_game` has answered success.
 - Reserve a launch's `n` before the launch call's first await.
 - Copy every file a run keeps out of an instance and its server before that instance's `stop_game { remove: true }` and the server's end.
+- Write every file a try's reply names into the try's folder as its step ends, and check it in `tryOutputs()`: the game's folder can lose it before the play ends.
 - Send `stop_game { remove: true }` only from `removeInstance()`, and take a launch out of `instance.uncopied` only once all its logs are copied or no game ran for it.
 - Every change that can open a queue to a waiting instance wakes it through `changed()`, never a timed poll.
 - An instance's launch words are the check's `launch` words (`comp.words`), never the `--build-set` the runner adds.

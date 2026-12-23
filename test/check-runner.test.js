@@ -334,6 +334,54 @@ test('a try whose connection to the game was lost, or whose hold was lost, uses 
   }
 });
 
+test('a try missing a file its steps say they made is not complete, its signature naming the file', async (t) => {
+  const { SCREENSHOTS_META } = await import('../lib/script-library.js');
+  const record = { command: 'simulate_input', params: { sequence: [{ wait: 100 }] }, record: { name: 'r', seconds: 1, video: false, events: ['Map.Awake'], stills: [{ at: 0 }] } };
+  const shot = { step: 1, command: 'take_screenshot', success: true, result: { path: '/game/screenshot_1.png', image: { path: '/game/screenshot_1-title.png', width: 1, height: 1 } } };
+  const clip = { step: 1, name: 'r', sidecar: '/x/r.frames.tsv', stills: [{ first: 0, frames: 1 }], threw: 2 };
+  const recorded = ['r.frames.tsv', 'r.events.tsv', 'r-still1-0-scene.png', 'r-still1-0-backdrop.png'];
+  const taken = ['screenshot_1.png', 'title.png'];
+  for (const [play, reply, folder, made] of [
+    [{ id: 'p', steps: [record] }, { ...passed, clips: [clip] }, (args) => args.clip, recorded],
+    [{ id: 'p', steps: [{ command: 'take_screenshot', image: { name: 'title' } }] }, { ...passed, results: [shot] }, (args, meta) => meta[SCREENSHOTS_META], taken],
+  ]) {
+    for (const lost of [...made, null]) {
+      answerRunTestScript((args, meta) => {
+        const dir = folder(args, meta);
+        mkdirSync(dir, { recursive: true });
+        for (const name of made) if (name !== lost) writeFileSync(path.join(dir, name), 'x');
+        return reply;
+      });
+      const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [play] }]);
+
+      const [row] = summary.plays;
+      const tried = await readPlay(out, 'head', 1);
+      assert.equal(tried.complete, lost === null, `without ${lost}`);
+      assert.equal(row.status, lost === null ? 'complete' : 'incomplete', `without ${lost}`);
+      if (lost === null) assert.equal(row.signature, null);
+      else assert.match(row.signature, new RegExp(`^step 1's (screenshots|records)/${lost.replace(/\./g, '\\.')} is not in the try's folder$`));
+      if (reply.clips) {
+        assert.deepEqual(tried.records.map(({ name, threw }) => [name, threw]), [['r', 2]]);
+        assert.match(logged, /2 declared reads of record "r" threw/);
+      }
+    }
+  }
+});
+
+test('a pair whose reads threw alike on both takes is counted in compare.json and printed', async (t) => {
+  const columns = ['frame', 'realMs', 'centerX', 'centerY', 'broX', 'broY', 'keys', 'flags', 'gameFrame', 'hp'];
+  answerRunTestScript((args) => {
+    writeFileSync(path.join(args.clip, 'r.frames.tsv'), `${columns.join('\t')}\n0\t0\t\t\t\t\t\t\t5\t!NullReferenceException\n1\t33\t\t\t\t\t\t\t6\t3\n`);
+    return { ...passed, clips: [{ step: 1, name: 'r', sidecar: path.join(args.clip, 'r.frames.tsv'), stills: [], threw: 1 }] };
+  });
+  const record = { command: 'simulate_input', params: { sequence: [{ wait: 100 }] }, record: { name: 'r', seconds: 1, video: false, columns: [{ name: 'hp', of: 'bro', path: 'health' }] } };
+  const { out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: [record], repeat: 1 }] }]);
+
+  const { pairs } = JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'compare.json'), 'utf8'));
+  assert.deepEqual(pairs.map(({ verdict, threw }) => [verdict, threw]), [['match', 1]]);
+  assert.match(logged, /c: 1 read threw alike in p on head take 1 and p on head take 2, which compares nothing: compare\/p\/head\.take1~take2\.json/);
+});
+
 test('a run that ended on a stuck game restarts it and uses up no try, though the game answers again by the runner\'s next call', { timeout: 60000 }, async (t) => {
   let stuck = true;
   answerRunTestScript(() => {

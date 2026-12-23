@@ -2803,14 +2803,21 @@ test('only a server game.js check starts reads a log over the reply limit whole:
   assert.ok(clientCut.cut, 'an MCP client\'s server answered the log read uncut');
 });
 
-test('only a server game.js check starts answers run_test_script with its whole results: game.js serve\'s gets them compacted', { timeout: 60000, skip: !isLinux }, async (t) => {
+test('only a server game.js check starts answers run_test_script with its whole results and copies its screenshots to the folder the call names: game.js serve\'s gets them compacted and copies none', { timeout: 60000, skip: !isLinux }, async (t) => {
   const { startGameServer } = await import('../lib/game-server.js');
   const { REPLY_MAX_CHARS } = await import('../lib/reply-bound.js');
+  const { SCREENSHOTS_META } = await import('../lib/script-library.js');
   const { startStubServer, reply } = await import('./support/stub-server.js');
+  const { fakeRemoteFs, remoteFsHandler } = await import('./support/remote-fs.js');
   const STEPS = 20;
   const stepResult = 'x'.repeat(2000);
-  const game = await startStubServer((request, socket) => reply(socket, request.id,
-    request.method === 'execute_code' && String(request.params?.code).includes('fixture step') ? stepResult : null));
+  const remote = fakeRemoteFs();
+  const shot = `${remote.modPath}/Screenshots/screenshot_20260101_000000_aaaaaaaa.png`;
+  remote.write(shot, 'the shot');
+  const game = await startStubServer(remoteFsHandler(remote, {
+    execute_code: (request, socket) => reply(socket, request.id, String(request.params?.code).includes('fixture step') ? stepResult : null),
+    take_screenshot: { success: true, path: shot },
+  }));
   t.after(() => game.close());
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'uncut-run-'));
   t.after(() => fs.rm(scratch, { recursive: true, force: true }));
@@ -2819,7 +2826,9 @@ test('only a server game.js check starts answers run_test_script with its whole 
   const script = path.join(scratch, 'whole.json');
   await fs.writeFile(script, JSON.stringify({
     steps: Array.from({ length: STEPS }, (_, i) => ({ command: 'execute_code', params: { code: `return "fixture step ${i}";` } })),
+    cleanup: [{ command: 'take_screenshot' }],
   }));
+  const copied = path.join(scratch, 'screenshots');
   // An endpoint record reads running only while `watch` names a live local process with that start time
   const stat = readFileSync('/proc/self/stat', 'utf8');
   const watch = `${process.pid} ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`;
@@ -2837,7 +2846,7 @@ test('only a server game.js check starts answers run_test_script with its whole 
     assert.equal(started.error, undefined, started.error);
     t.after(() => started.server.end());
     await writeEndpointRecord(started.server.state.instance.root, { host: '127.0.0.1', port: game.port, tokenFile, watch, state: 'up' });
-    const call = async (name, args) => (await started.server.request('tools/call', { name, arguments: args }).answered).result.content[0].text;
+    const call = async (name, args) => (await started.server.request('tools/call', { name, arguments: args, _meta: { [SCREENSHOTS_META]: copied } }).answered).result.content[0].text;
     await until(async () => JSON.parse(await call('game_state', {})).remote !== undefined, t);
     return JSON.parse(await call('run_test_script', { script }));
   };
@@ -2848,8 +2857,11 @@ test('only a server game.js check starts answers run_test_script with its whole 
   assert.deepEqual(whole.results.map(({ step, success, result }) => ({ step, success, result })),
     Array.from({ length: STEPS }, (_, i) => ({ step: i + 1, success: true, result: stepResult })));
   assert.equal(whole.resultsFile, undefined);
+  assert.equal(await fs.readFile(path.join(copied, path.basename(shot)), 'utf8'), 'the shot');
 
+  await fs.rm(copied, { recursive: true });
   const compacted = await runScript({});
+  assert.equal(existsSync(copied), false, 'game.js serve\'s server copied a screenshot');
   assert.equal(compacted.successfulSteps, STEPS, JSON.stringify(compacted).slice(0, 2000));
   assert.deepEqual(compacted.results, [], 'game.js serve\'s reply listed the passed steps');
   assert.equal(typeof compacted.resultsFile, 'string');

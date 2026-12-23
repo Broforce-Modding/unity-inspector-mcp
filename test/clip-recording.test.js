@@ -804,6 +804,7 @@ test('a clip run against a mod without lockstep fails before any step, saying th
   const { run } = await recordRun(t, game, { steps: [{ command: 'ping' }, markedStep()], cleanup: [{ command: 'game_state' }] });
   assert.equal(run.passed, false);
   assert.match(run.error, /^Nothing was run: the Unity Inspector Mod in this game lacks lockstep/);
+  assert.equal(run.refused, true, 'no retry gives the mod lockstep');
   assert.deepEqual(game.steps(), ['begin'], 'no step, cleanup step or recorder reached the game');
 
   const owned = await clipGame(t, {

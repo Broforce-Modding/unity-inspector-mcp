@@ -16,6 +16,7 @@ paths:
 
 - Nothing that runs before the steps may read an `execute_script` step's `args`, which a saved placeholder fills only at the step's turn; `prepareClip()` never reads a record step's params.
 - Set the reply's `refused: true` only on a refusal before step 1 that no retry or restart on the same builds changes.
+- Record a failure's cause the check runner reads (`connectionLost`, `holdLost`, `mainThreadAnswered`) on `causes`, which every return carries, never on one reply.
 - A step key whose values take placeholders joins `FILLED_KEYS` (`lib/script-library.js`); `cond` never joins it. Its check skips each value `pending(value)` holds and runs again, filled, at the step's turn.
 - A change to how a step's `save` value is stored changes `takeValues()` (`lib/compare/results.js`) with it.
 - A held wait (a held `until` step or a held clip recording) ends only on its frame bound, a failed advance, a cancel, the game's end or a main thread that stopped answering, never on a wall-clock deadline; any other failed step command inside a held `until` step is retried.

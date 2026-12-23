@@ -470,6 +470,55 @@ test('a step whose connection dropped while the game still answers marks the run
   assert.equal(typeof run.connectionLost, 'string');
 });
 
+test('a run refused before step 1 says when its connection or its hold was lost, whichever command lost it', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const record = { command: 'simulate_input', params: { sequence: [{ wait: 100 }] }, record: { seconds: 1, video: false, stills: [{ at: 0, screen: true }] } };
+  const lostAt = async (script, drops, { clip = false, ended = true } = {}) => {
+    let dropped = false;
+    answer = (request, socket) => {
+      if (!dropped && drops(request)) {
+        dropped = true;
+        return socket.destroy();
+      }
+      reply(socket, request.id, { success: true, frame: 1, scripts: [], ...(request.params?.action === 'end' ? { ended } : {}) });
+    };
+    return runTestScript(await writeScript(t, script), client, { isRunning: async () => true, ...(clip ? { clip: path.join(await tempDir(t), 'clip') } : {}) });
+  };
+  const code = (text) => (request) => request.method === 'execute_code' && request.params.code.includes(text);
+
+  for (const [where, run] of Object.entries({
+    'the check of declared types': await lostAt({ steps: [{ read: [{ name: 'x', of: 'type:Map', path: 'width' }] }] }, code('ReadPath.RootType')),
+    "lockstep's begin": await lostAt({ hold: true, steps: [{ command: 'ping' }] }, (request) => request.method === 'lockstep'),
+    'the read of the loaded scripts': await lostAt({ steps: [record] }, (request) => request.method === 'list_active_scripts', { clip: true }),
+    'the read of the screen size': await lostAt({ steps: [record] }, code('Screen.width'), { clip: true }),
+    'the frame rate': await lostAt({ frameRate: 60, steps: [{ command: 'ping' }] }, code('captureFramerate = 60')),
+  })) {
+    assert.match(run.error, /^Nothing was run/, where);
+    assert.equal(typeof run.connectionLost, 'string', where);
+  }
+
+  const unheld = await lostAt({ frameRate: 60, steps: [{ command: 'ping' }] }, () => false, { ended: false });
+  assert.match(unheld.error, /^Nothing was run: the game's capture frame rate read null/);
+  assert.equal(unheld.holdLost, 'lockstep had already ended when the run ended it');
+});
+
+test('a run whose connection dropped as a screenshot was fetched from another machine says its connection was lost', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = (request, socket) => {
+    if (request.method === 'inspect_component') return socket.destroy();
+    reply(socket, request.id, { success: true, path: '/games/Screenshots/screenshot_20260101_000000_aaaaaaaa.png' });
+  };
+  const remote = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+  remote.gameConfig = { remote: { host: '127.0.0.1', port: stub.port } };
+  t.after(() => remote.disconnect());
+
+  const run = await runTestScript(await writeScript(t, { steps: [{ command: 'take_screenshot' }] }), remote, { isRunning: async () => true });
+  assert.match(run.results[0].error, /could not be fetched from the game's machine/);
+  assert.equal(typeof run.connectionLost, 'string');
+});
+
 test('cleanup stops once the game dies under a cleanup step', async (t) => {
   startRecording();
   answer = (request, socket) => {
@@ -1994,6 +2043,32 @@ test('a take_screenshot step through the real client reports the path this machi
 
   const run = await runTestScript(scriptPath, client);
   assert.equal(run.results[0].result.path, '/pfx/dosdevices/c:/users/steamuser/shot.png');
+});
+
+test('a run given a screenshots folder copies each shot and each cut image there as its step ends, before a later shot deletes it', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const dir = await tempDir(t);
+  const shots = path.join(dir, 'game');
+  await mkdir(shots);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  let taken = 0;
+  answer = async (request, socket) => {
+    for (const name of await readdir(shots)) await rm(path.join(shots, name));
+    const file = path.join(shots, `screenshot_${++taken}.png`);
+    await writeFile(file, png);
+    reply(socket, request.id, { success: true, path: file });
+  };
+  const scriptPath = await writeScript(t, {
+    steps: [{ command: 'take_screenshot', image: { name: 'title' } }, { command: 'take_screenshot', image: {} }, { command: 'take_screenshot', expect: { contains: ['never there'] } }],
+    cleanup: [{ command: 'take_screenshot' }],
+  });
+
+  const screenshots = path.join(dir, 'try', 'screenshots');
+  const run = await runTestScript(scriptPath, client, { isRunning: async () => true, screenshots });
+  assert.equal(run.successfulSteps, 2);
+  assert.deepEqual((await readdir(screenshots)).sort(), ['screenshot_1.png', 'screenshot_2.png', 'screenshot_3.png', 'screenshot_4.png', 'shot2.png', 'title.png']);
+  assert.deepEqual(await readFile(path.join(screenshots, 'title.png')), png);
 });
 
 test('a run_test_script canceled during a step\'s wait sends no later step, runs its cleanup and returns at once', { timeout: 90000 }, async (t) => {

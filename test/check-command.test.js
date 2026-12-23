@@ -65,3 +65,16 @@ test('a play step loading capture_animations passes the check file\'s validation
   assert.equal(lines.length, 2);
   for (const line of lines) assert.match(line, /^play p on (head|base): step 3: "record\.seconds" must be/);
 });
+
+test('a play step\'s misspelled tool or argument is refused with the check file\'s other problems, before any build or launch', async (t) => {
+  const record = { command: 'simulate_input', params: PLAN, record: { name: 'r', seconds: 0.5 } };
+  for (const [step, problem] of [
+    [{ command: 'go_to_levle', params: { levelIndex: 0 } }, /step 1: "go_to_levle" is not a tool/],
+    [{ command: 'swap_bro', params: { bro: 'Rambro', nextSpwan: true } }, /step 1: .*nextSpwan/],
+  ]) {
+    const { code, lines } = await validate(t, [step, record]);
+    assert.equal(code, 2);
+    assert.equal(lines.length, 2);
+    for (const line of lines) assert.match(line, problem);
+  }
+});
