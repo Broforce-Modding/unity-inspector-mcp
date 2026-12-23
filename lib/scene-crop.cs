@@ -73,6 +73,8 @@
         try
         {
             RenderTexture.active = target;
+            // On Direct3D and Vulkan a partial read of a render texture counts y from its top, on OpenGL and Metal from its bottom
+            if (target != null && SystemInfo.graphicsUVStartsAtTop && SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Metal) y = target.height - y - height;
             raw.ReadPixels(new Rect(x, y, width, height), 0, 0);
             raw.Apply();
             // GetPixels32 returns a copy, so raw can be destroyed after it

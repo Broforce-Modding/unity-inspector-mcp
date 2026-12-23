@@ -119,6 +119,7 @@
         AccessTools.PropertyGetter(typeof(Time), "realtimeSinceStartup"), AccessTools.PropertyGetter(typeof(Time), "unscaledTime"), AccessTools.PropertyGetter(typeof(Time), "unscaledDeltaTime"),
     };
     private static readonly string[] HeldRealClocks = { "HeldRealtime", "HeldUnscaledTime", "HeldUnscaledDelta" };
+    private static readonly System.Reflection.FieldInfo SearchedPoints = AccessTools.Field(typeof(PathfindingController), "closedSet");
     // Every held real clock value is a multiple of 1/512 s, exact in float below 2^15 s, so a difference of two never rounds by how long the game has run
     private const double RealStep = 17.0 / 512;
     public const string SetAsideSlot = "UnityInspector.FreshPool.SetAside";
@@ -2142,6 +2143,14 @@
         return HeldReal(0, Time.realtimeSinceStartup);
     }
 
+    // A real search closes about 400 * sqrt(ms) points in its limit
+    private static float HeldSearchTime()
+    {
+        if (double.IsNaN(RealClock(audioState, 0, float.NaN))) return HeldRealtime();
+        float points = ((System.Collections.ICollection)SearchedPoints.GetValue(null)).Count;
+        return points * points / 1.6e8f;
+    }
+
     private static float HeldUnscaledTime()
     {
         return HeldReal(1, Time.unscaledTime);
@@ -2179,7 +2188,10 @@
             System.Reflection.MethodInfo held;
             int getter = Array.IndexOf(RealGetters, called);
             if ((mask & PhaseMask) != 0 && called == TimeGetter) instruction.operand = AccessTools.Method(typeof(LevelSeed), "HeldPhaseTime");
-            else if ((mask & RealMask) != 0 && getter >= 0) instruction.operand = AccessTools.Method(typeof(LevelSeed), HeldRealClocks[getter]);
+            else if ((mask & RealMask) != 0 && getter >= 0)
+            {
+                instruction.operand = AccessTools.Method(typeof(LevelSeed), original.DeclaringType == typeof(PathfindingController) ? "HeldSearchTime" : HeldRealClocks[getter]);
+            }
             else if ((mask & AudioMask) != 0 && called != null && (instruction.opcode == System.Reflection.Emit.OpCodes.Call || instruction.opcode == System.Reflection.Emit.OpCodes.Callvirt)
                 && heldCalls.TryGetValue(called, out held))
             {

@@ -98,6 +98,7 @@ using System.Linq;
 using System.Reflection;
 using UnityEngine;
 public class Map {}
+public class PathfindingController {}
 public class CodeInstruction { public System.Reflection.Emit.OpCode opcode; public object operand; }
 public static class AccessTools
 {

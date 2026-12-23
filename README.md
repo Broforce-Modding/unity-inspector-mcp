@@ -157,7 +157,7 @@ Claude Code has a skill for writing each kind, `unity-inspector-csharp-scripts` 
 
 ## Troubleshooting
 
-"Game is not running. Use launch_game to start it." means the server couldn't open the TCP connection. Most likely causes, in order:
+"Game is not running", "The game is running, but nothing is listening" and "Nothing is listening" all mean the server couldn't open the TCP connection. Most likely causes, in order:
 
 1. The game isn't running, or the mod didn't load. Check that the Unity Mod Manager overlay (Ctrl+F10) lists the mod and that it's enabled.
 2. The mod's TCP server is stopped. The mod's panel in the overlay shows its status and has a Start Server button.

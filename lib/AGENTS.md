@@ -53,9 +53,10 @@
 - **Held audio**: `AudioDraws` lists the methods whose `Random` draws only choose audio, counted as in `ClockReaders`, `Method(P1,P2)` naming an overload by parameter types; add a newly found one. `PatchAudio` patches them, the clock readers, the `InstantiateOverloads` and every walked game and mod caller of an `AudioSource` member `HeldAudioCalls` names, one `AudioId` patch per method; never give the recorder or the seed one of its own. Unlike other residents, `AudioInstallSlot` names the installing copy before its first patch and `AudioSlot` takes the hash only once the install is done, until when every other copy unpatches `AudioId`; all keep `AudioSlot`'s shared state.
   - Give the draws' save prefix `Priority.Last`, their restore finalizer `Priority.First`, and every transpiler `PatchAudio` installs `Priority.Last`, `PhaseClock.Patch`'s the default.
   - **The held clocks** reach the held window and the recorder only through `AudioSlot`'s state, the window through `Set`'s delegates there.
+  - A loop that waits on real time within a frame takes a clock counted from its work.
   - **Playback**: a `Held*` setter or play runs its native member first; with `AudioHeld()` false, every `Held*` member does only what its native one does. A window opening or the recorder gate going on empties the source entries. Advance a source `pitch / Time.captureFramerate` s a frame, a real clock by `HeldSeconds`. Keep the native rules `test/held-audio.test.js`'s model test pins.
   - **The fixed step**: move `Time.fixedDeltaTime` only through `AlignFixedStep`, `FixedAlignStep` and `DropAlignment`, never from the absolute clocks alone.
-- **Removal**: `LEVEL_SEED_UNHOOK_CODE` ends every run that called `Set`, a game gone excepted, restoring what was held and deactivating the resident; it never unpatches.
+- **Removal**: `LEVEL_SEED_UNHOOK_CODE` ends every run that called `Set` on a game that still answers; it never unpatches.
 - Keep `LevelSeed.Inlinable` mirroring Mono's `mono_method_check_inlining`, and the caller index (`PatchCallers`) Mono's call-site test. Build the index from the assembly files through Cecil, never from `GetMethodBody()` over every loaded method.
 - Rebuild a generic caller in each value-type instantiation of it the assembly files name, never in shared code; skip a type initializer.
 
@@ -68,8 +69,9 @@
 
 `SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box at one pixel per world unit: never resample a screen-sized readback.
 
-- Without a backdrop it renders the game's own screen cameras and puts back each camera's target and projection in the same main-thread action.
-- **The opaque order**: each render ranks the opaque-queue renderers through `OpaqueOrder` (`.claude/rules/scripts.md`) and puts their orders back before the readback.
+- Put back each game camera's target and projection in the same main-thread action.
+- Read part of a texture only through `ReadRegion()`.
+- **The opaque order**: rank each render's opaque-queue renderers through `OpaqueOrder` and put their orders back before the readback.
 
 ## Shared helpers
 

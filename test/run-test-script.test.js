@@ -27,7 +27,7 @@ const stub = await startStubServer((request, socket) => {
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
 const { SHUTDOWN_TEARDOWN_BUDGET_MS, handleToolCall, shutdownServer, targetLogPaths, unityClient } = await import('../index.js');
-const { UnityInspectorClient } = await import('../lib/unity-client.js');
+const { NO_PROGRESS_MS, UnityInspectorClient } = await import('../lib/unity-client.js');
 const {
   runTestScript, compactTestScriptReply, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS, STEP_PREVIEW_MAX_CHARS, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
@@ -1011,6 +1011,152 @@ test('a held run whose step failed and whose rate check failed names the step\'s
   assert.equal(run.error, 'Step 2 list_campaigns failed: the step failed; '
     + 'The game ran at a capture frame rate of 0, not the run\'s 30, so the run did not hold its frame rate');
   assert.equal(run.frameRate, null);
+});
+
+const STALL = 'the main thread has not finished a frame for 60s (a level load, or code that does not return)';
+const stalledReply = (socket, id) => reply(socket, id, { success: false, error: STALL, mainThreadAnswered: false });
+const pong = (socket, id, answered) => reply(socket, id, { message: 'pong', mainThreadAnswered: answered, frame: answered ? 9 : null });
+// Two pings reach the end of a wait on a stall
+function stallClock() {
+  const clock = { time: 1000 };
+  return { now: () => clock.time, sleep: async () => { clock.time += NO_PROGRESS_MS; } };
+}
+
+test('a run whose game stops answering ends where it stalled, once no ping is answered for as long as a stall may last, and sends nothing more', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const umm = path.join(await tempDir(t), 'Log.txt');
+  await writeFile(umm, '');
+  const wait = { waitFor: { cond: [{ of: 'bro', path: 'health', op: '<=', value: 0 }], within: 5 } };
+  const cases = [
+    { stalled: 'list_campaigns', where: 'at step 3 list_campaigns', hold: true, steps: [...SEED_STEPS, { command: 'list_campaigns' }, { command: 'take_screenshot' }] },
+    { stalled: 'advance', where: "in step 1's wait", hold: true, steps: [{ command: 'list_bros', expect: { contains: ['Rambro'] }, wait: 1000 }, { command: 'take_screenshot' }] },
+    { stalled: 'advance', where: 'at step 1 waitFor', hold: true, steps: [wait, { command: 'list_bros' }] },
+    { stalled: 'list_campaigns', where: 'at step 1 list_campaigns', steps: [{ command: 'list_campaigns', until: { timeout: 1, interval: 0.05 }, expect: { contains: ['ready'] } }, { command: 'list_bros' }] },
+    { stalled: 'game_state', where: 'at step 1 game_state', steps: [{ command: 'game_state', expect: { contains: ['isInGame'] } }, { command: 'list_bros' }] },
+    { stalled: 'list_campaigns', silent: true, where: 'at step 1 list_campaigns', hold: true, steps: [{ command: 'list_campaigns' }, { command: 'list_bros' }] },
+  ];
+  for (const { stalled, silent = false, where, ...script } of cases) {
+    const label = `${where}${silent ? ', nothing answered' : ''}`;
+    answer = (request, socket) => {
+      const { method, params } = request;
+      if (method === stalled || (method === 'lockstep' && params.action === stalled)) {
+        if (silent) return undefined;
+        return method === 'game_state' ? reply(socket, request.id, { error: STALL, mainThreadAnswered: false }) : stalledReply(socket, request.id);
+      }
+      if (method === 'ping') return silent ? undefined : pong(socket, request.id, false);
+      if (method === 'inspect_component') return reply(socket, request.id, { success: true, instanceId: 7, value: '{"holds":false,"frame":1,"values":{}}' });
+      if (method === 'execute_code' && params.code.includes('ReadPath.RootType(root[0]')) return reply(socket, request.id, { success: true, resultSet: true, result: '[null]' });
+      reply(socket, request.id, { success: true, frame: 1 });
+    };
+    const quick = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
+    if (silent) quick.silenceWindowMs = 300;
+    t.after(() => quick.disconnect());
+    let refreshes = 0;
+    startRecording();
+    const run = await runTestScript(await writeScript(t, { continueOnFailure: true, ...script, cleanup: [{ command: 'list_enemies' }] }), quick, {
+      isRunning: async () => true, logPaths: async () => ({ umm, player: null }), refreshLogs: async () => { refreshes++; }, ...stallClock(),
+    });
+    const at = requests.findIndex((r) => orderLine(r) === stalled);
+    assert.deepEqual(requests.slice(at).map(orderLine), [stalled, 'ping', 'ping'], label);
+    const why = silent ? 'Command timeout after 300ms with nothing from the game — the game may still carry the command out' : STALL;
+    assert.equal(run.error, `The game's main thread stopped answering, so the run ended ${where}: ${why}`);
+    assert.equal(run.mainThreadAnswered, false);
+    assert.equal(run.cleanupSkipped, `The game's main thread stopped answering (${why}), so no cleanup step ran`);
+    assert.equal(run.passed, false);
+    assert.equal(refreshes, 1, `${label}: only the read before the run reaches the game`);
+    assert.equal(run.logs.error, "The game's main thread stopped answering, so its log was not fetched after the run");
+    assert.equal(quick.isConnected(), false, `${label}: the hold ends with its connection once the game comes back`);
+  }
+});
+
+test('a stall that outlasts pings and then clears goes on with the run\'s steps and cleanup, and only a stall sends pings', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const { sleep, now } = fakeClock();
+  let pings = 0;
+  answer = (request, socket) => {
+    if (request.method === 'go_to_level') return fail(socket, request.id, 'No such level');
+    if (request.method === 'list_campaigns') return stalledReply(socket, request.id);
+    if (request.method === 'ping') return pong(socket, request.id, ++pings === 3);
+    reply(socket, request.id, { success: true });
+  };
+  startRecording();
+  const run = await runTestScript(await writeScript(t, {
+    continueOnFailure: true,
+    steps: [
+      { command: 'list_bros', expect: { contains: ['Rambro'] } },
+      { command: 'go_to_level', params: { levelIndex: 99 } },
+      { command: 'list_campaigns' },
+      { command: 'list_enemies' },
+    ],
+    cleanup: [{ command: 'set_game_speed', params: { speed: 1 } }],
+  }), client, { isRunning: async () => true, sleep, now });
+  assert.deepEqual(requests.map((r) => r.method), ['list_bros', 'go_to_level', 'list_campaigns', 'ping', 'ping', 'ping', 'list_enemies', 'set_game_speed']);
+  assert.equal(run.error, undefined);
+  assert.equal(run.mainThreadAnswered, undefined);
+  assert.deepEqual(run.failures.map(({ step }) => step), [1, 2, 3]);
+  assert.equal(run.cleanup[0].success, true);
+});
+
+test('a stalled game that finishes a frame just after a ping it took a second over is not stuck', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const clock = fakeClock();
+  // Unseen by pings that each follow a full second's sleep
+  const frameEnd = 22500;
+  answer = (request, socket) => {
+    if (request.method === 'list_campaigns') return stalledReply(socket, request.id);
+    if (request.method === 'ping') {
+      const from = clock.time;
+      clock.time += 1000;
+      return pong(socket, request.id, from <= frameEnd && frameEnd < clock.time);
+    }
+    reply(socket, request.id, { success: true });
+  };
+  startRecording();
+  const run = await runTestScript(await writeScript(t, { continueOnFailure: true, steps: [{ command: 'list_campaigns' }, { command: 'list_enemies' }] }), client, { isRunning: async () => true, sleep: clock.sleep, now: clock.now });
+  assert.equal(run.error, undefined);
+  assert.equal(requests.at(-1).method, 'list_enemies');
+});
+
+test('a ping after a stall that loses its connection is a lost connection, not a stuck game', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = (request, socket) => {
+    if (request.method === 'list_campaigns') return stalledReply(socket, request.id);
+    if (request.method === 'ping') return socket.destroy();
+    reply(socket, request.id, { success: true });
+  };
+  startRecording();
+  const run = await runTestScript(await writeScript(t, { steps: [{ command: 'list_campaigns' }], cleanup: [{ command: 'list_enemies' }] }), client, { isRunning: async () => true, ...stallClock() });
+  assert.deepEqual(requests.map((r) => r.method), ['list_campaigns', 'ping', 'list_enemies']);
+  assert.match(run.connectionLost, /game likely crashed/);
+  assert.equal(run.mainThreadAnswered, undefined);
+});
+
+test('a canceled held run on a stuck game sends no command after the first one of its teardown that stalls', { timeout: 20000 }, async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const controller = new AbortController();
+  answer = (request, socket) => {
+    if (request.method === 'list_campaigns') {
+      controller.abort();
+      return stalledReply(socket, request.id);
+    }
+    if (request.method === 'ping') return pong(socket, request.id, false);
+    if (request.params?.code === LEVEL_SEED_RUN_CLOCK_END_CODE) return stalledReply(socket, request.id);
+    if (isRunClockHold(request.params?.code)) return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+    reply(socket, request.id, { success: true, frame: 1 });
+  };
+  answer.ownsSlices = true;
+  const script = await writeScript(t, { hold: true, steps: [{ command: 'list_campaigns' }, { command: 'list_bros' }], cleanup: [{ command: 'list_enemies' }] });
+  startRecording();
+  const run = await client.runCall(controller.signal, () => runTestScript(script, client, { signal: controller.signal, isRunning: async () => true, ...stallClock() }));
+  assert.deepEqual(requests.map(orderLine), ['begin', 'clock on', 'list_campaigns', 'clock off', 'ping', 'ping']);
+  assert.match(run.canceled, /during step 1 of 2/);
+  assert.equal(run.mainThreadAnswered, false);
+  assert.match(run.cleanupSkipped, /main thread stopped answering .*so no cleanup step ran$/);
 });
 
 test('placeholders are filled from args and declared defaults, nested params included, keeping types', async (t) => {

@@ -81,5 +81,5 @@ Use to run test scripts on more than one build, and to show a change to a bro, a
 ## Reading a run
 
 1. With `passed: false`, `results` and `cleanup` list the failed steps; when both are empty, a `report` holding `"passed": false` failed the run.
-2. Read `logs`. `cleanupSkipped` means the game is gone: read `crashLog` when present, relaunch with `launch_game`, and rerun.
+2. Read `logs`. `cleanupSkipped` means the game is gone or stuck, as it says: read `crashLog` when present, relaunch with `launch_game`, and rerun. `mainThreadAnswered: false` on the reply means the game is stuck: relaunch it with `restart: true`.
 3. When the cause is still unclear, make the steps up to the failing one as tool calls by hand and inspect the state before making the failing call. What a command does inside the game is in the [Unity Inspector Mod's source](https://github.com/alexneargarder/BroforceMods/tree/master/Unity%20Inspector%20Mod).

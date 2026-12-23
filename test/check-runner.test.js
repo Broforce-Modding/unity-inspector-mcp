@@ -334,6 +334,19 @@ test('a try whose connection to the game was lost, or whose hold was lost, uses 
   }
 });
 
+test('a run that ended on a stuck game restarts it and uses up no try, though the game answers again by the runner\'s next call', { timeout: 60000 }, async (t) => {
+  let stuck = true;
+  answerRunTestScript(() => {
+    const first = stuck;
+    stuck = false;
+    return first ? { ...failedWith({ error: 'the step failed' }), mainThreadAnswered: false } : passed;
+  });
+  const { summary, out } = await runChecks(t, [{ check: 'c', sides: ['head'], plays: [{ id: 'p', steps: ping }] }]);
+  assert.deepEqual(rows(summary, 'p'), [{ side: 'head', take: 1, status: 'complete', tries: 2, reason: null }]);
+  assert.equal((await readPlay(out, 'head', 1)).infrastructure, 'silent');
+  assert.deepEqual(summary.recoveries.map(({ launch, cause }) => [launch, cause]), [[2, 'silent']]);
+});
+
 test('a take whose game went silent on an instance its silences on two plays retire goes back to its side for another instance', { timeout: 60000 }, async (t) => {
   let silentOn = null;
   const silenced = new Set();
