@@ -2,6 +2,7 @@
 paths:
   - "lib/clip-recording.js"
   - "lib/clip-recorder.cs"
+  - "lib/clip-labels.js"
   - "lib/tie-break.cs"
 ---
 
@@ -15,6 +16,7 @@ paths:
 - The recorder's arguments, its folder's files (`RECORDER_FILES` and the stills' file names) and the `done` JSON are one contract between the module and the script: change both together.
 - **No character**: keep a record needing no box (a `screen` video, or `video: false` with no still or only `screen` stills) recording while its player has no character, its `centerX` and `centerY` cells empty meanwhile.
 - `validateFramesTsv()` and `validateEventsTsv()` (`lib/check/format/frames.js`) hold the format's column lists: change them with the recorder's `frames.tsv` and `events.tsv`. `sidecarStats()` finds `realMs` by header name, never by position.
+- `drawLabels()` (`lib/clip-labels.js`) parses the sidecar's `keys` cells and declared columns, and `events.tsv`: change it with what the recorder writes there.
 - **The clock readers**: patch no phase or real-time reader in the recorder; reach them only through `LevelSeed.GateAudio`'s recorder gate, its clock and its `From`.
 - **The fixed step**: align only through `LevelSeed.AlignFixedStep(…, RecorderAlign)`, advance it from `FixedUpdate` through `LevelSeed.FixedAlignStep()`, drop only `RecorderAlign`'s, and never leave the step resized past the plan's first frame.
 - **The random streams**: the plan and shared seeds never coincide; a newly found hit method on a `Block` or `Doodad` type goes on `HitMethods`, and a behaviour alive before the plan that draws for objects other code creates goes on `SharedServices`.

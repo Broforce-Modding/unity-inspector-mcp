@@ -288,7 +288,7 @@ test('clip refuses record values out of range and raw frames over the cap', asyn
     [{ seconds: 1, offset: [0, 4.5] }, /"record\.offset" must be \[x, y\] in whole world units, got \[0,4\.5\]/],
     [{ seconds: 1, follow: 'no' }, /"record\.follow" must be a boolean/],
     [{ seconds: 1, backdrop: 'pink' }, /"record\.backdrop" must be true, false or a color as #RRGGBB/],
-    [{ seconds: 1, scale: 2 }, /unknown "record" key "scale" \(allowed: seconds, box, offset, follow, screen, backdrop, video, stills, name, columns, events\)/],
+    [{ seconds: 1, scale: 2 }, /unknown "record" key "scale" \(allowed: seconds, box, offset, follow, screen, backdrop, video, show, stills, name, columns, events\)/],
     [{ seconds: 1, frames: 3 }, /unknown "record" key "frames"/],
     [{ seconds: 30, box: 256, stills: Array.from({ length: 5 }, () => ({ at: 0, frames: 900 })) }, new RegExp(`over the ${MAX_RAW_BYTES / 1024 / 1024} MiB cap`)],
   ];
@@ -303,7 +303,7 @@ test('record settings take their boundaries and defaults, the frame the box\'s f
   const defaults = recordSettings({ seconds: 1 });
   assert.deepEqual(defaults.problems, []);
   assert.deepEqual(defaults.settings, {
-    seconds: 1, frames: 30, rate: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
+    seconds: 1, frames: 30, rate: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, show: [], stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
   });
   const edges = recordSettings({ seconds: 30, box: [1, 256], offset: [-3, 4], follow: false, backdrop: true });
   assert.deepEqual(edges.problems, []);

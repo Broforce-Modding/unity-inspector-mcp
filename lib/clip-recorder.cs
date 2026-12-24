@@ -195,6 +195,9 @@ public class ClipRecorder : MonoBehaviour
     private FieldInfo downFrom;
     private FieldInfo upFrom;
     private string[] keyNames;
+    private IDictionary[] bindingStates;
+    private FieldInfo stateKey;
+    private Func<int, string> keyLabel;
 
     private static void Log(string message)
     {
@@ -295,7 +298,10 @@ public class ClipRecorder : MonoBehaviour
                 Type state = AccessTools.Inner(simulator, "KeyState");
                 instance.downFrom = AccessTools.Field(state, "DownFrom");
                 instance.upFrom = AccessTools.Field(state, "UpFrom");
-                if (instance.keyStates == null || instance.keyNames == null || instance.downFrom == null || instance.upFrom == null) instance.keyStates = null;
+                instance.stateKey = AccessTools.Field(state, "Key");
+                instance.bindingStates = (IDictionary[])AccessTools.Field(simulator, "bindingKeys").GetValue(null);
+                instance.keyLabel = (Func<int, string>)Delegate.CreateDelegate(typeof(Func<int, string>), AccessTools.Method(simulator, "KeyLabel"));
+                if (instance.keyNames == null || instance.downFrom == null || instance.upFrom == null || instance.stateKey == null) instance.keyStates = null;
             }
             catch (Exception keysError)
             {
@@ -770,13 +776,16 @@ public class ClipRecorder : MonoBehaviour
                 {
                     int frame = Time.frameCount;
                     StringBuilder held = new StringBuilder();
-                    for (int k = 0; k < keyNames.Length; k++)
+                    foreach (int p in Enumerable.Range(0, bindingStates.Length).OrderBy(slot => slot != player))
                     {
-                        object state = keyStates.GetValue(player, k);
-                        if (state == null) continue;
-                        int down = (int)downFrom.GetValue(state);
-                        int up = (int)upFrom.GetValue(state);
-                        if (down >= 0 && frame >= down && frame < up) held.Append(held.Length > 0 ? "," : "").Append(keyNames[k]);
+                        IEnumerable<object> bindings = bindingStates[p].Values.Cast<object>().OrderBy(binding => keyLabel((int)stateKey.GetValue(binding)), StringComparer.Ordinal);
+                        foreach (object state in keyNames.Select((name, k) => keyStates.GetValue(p, k)).Concat(bindings))
+                        {
+                            int down = (int)downFrom.GetValue(state);
+                            if (down < 0 || frame < down || frame >= (int)upFrom.GetValue(state)) continue;
+                            string label = ReadPath.Cell(keyLabel((int)stateKey.GetValue(state)));
+                            held.Append(held.Length > 0 ? "," : "").Append(p == player ? "" : p + ":").Append(label);
+                        }
                     }
                     keys = held.ToString();
                 }
