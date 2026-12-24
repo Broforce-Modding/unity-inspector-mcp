@@ -14,6 +14,7 @@ The contract a builder named in `BROFORCE_BUILD_CMD` implements. `node game.js c
 - **`--with <kept build folder>`**: one for each role the role's `with` lists, in that order, naming that role's kept build, whose libraries the build compiles against.
 - The server calls the builder for a role once every role its `with` lists has its kept build, and starts every call whose inputs are ready at once, so the builder takes concurrent calls, calls with the same arguments included. A check's builds make one call per distinct argument list.
 - The call runs in the server's environment with stdin closed, and the server waits for it with no time limit.
+- When the run is canceled, the server sends SIGTERM to every running builder, waits for each to end and starts no other. A builder ends on SIGTERM, stopping its build and removing what it left unfinished.
 
 ## Exit status
 

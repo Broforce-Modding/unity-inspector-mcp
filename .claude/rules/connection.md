@@ -35,6 +35,7 @@ paths:
 - Call `holdStandby()` and `dropStandby()` (`index.js`) around every activity `shutdownServer()` tears down. Send its teardowns over the standby while the standby is connected and either a command is in flight or `unityClient` is not connected.
 - Keep the run's teardown and the sweep's teardown in `shutdownServer()` one `execute_code` each, sent with `runToEnd: true`; send lockstep's `end` apart, over the client that began lockstep.
 - The mod answers a request it could not parse with a null `id`.
+- Reword a game-gone message together with `GAME_GONE` (`lib/check/runner.js`), and send one only once the instance reads as not running.
 
 ## Script loads
 

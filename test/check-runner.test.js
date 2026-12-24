@@ -2,6 +2,7 @@ import './support/session.js';
 import { answerRunTestScript, answerStartState, answerTool, serverStarts, toolCalls } from './support/fake-game-server.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import diagnostics from 'diagnostics_channel';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
@@ -25,9 +26,14 @@ const REFUSAL = 'Nothing was run, since the clip cannot be recorded: a still is 
 
 let logged = '';
 
-async function runChecks(t, checks, flags = []) {
+async function checkDir(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-runner-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function runChecks(t, checks, flags = [], { dir: given = null } = {}) {
+  const dir = given ?? await checkDir(t);
   const files = [];
   for (const check of checks) {
     files.push(path.join(dir, `${check.check}.check.json`));
@@ -40,14 +46,15 @@ async function runChecks(t, checks, flags = []) {
     logged += text;
     return true;
   };
+  let code;
   try {
-    await checkCommand([...files, '--out', out, ...flags]);
+    code = await checkCommand([...files, '--out', out, ...flags]);
   } finally {
     process.stderr.write = write;
   }
   const summary = JSON.parse(await fs.readFile(path.join(out, 'summary.json'), 'utf8'));
   const tried = (play, side) => toolCalls.filter((call) => call.name === 'run_test_script' && playOf(call.args) === play && call.args.script.includes(`${path.sep}${side}${path.sep}`)).length;
-  return { summary, out, tried };
+  return { summary, out, tried, code };
 }
 
 const runCheck = (t, plays, flags) => runChecks(t, [{ check: 'c', description: 'runner retries', plays }], flags);
@@ -580,7 +587,7 @@ const assertKept = async ({ summary, out }, launches, status = 'failed') => {
   assert.equal(summary.accounting.ok, false);
   assert.equal(JSON.parse(await fs.readFile(path.join(out, 'accounting.json'), 'utf8')).ok, false);
   const { id } = toolCalls[0];
-  assert.match(logged, new RegExp(`afterRun verdict is not ok: .*instance ${id} is kept, since the logs of launch ${launches} were not all copied; \\S+${id} still holds`));
+  assert.match(logged, new RegExp(`\\n    instance ${id} is kept, since the logs of launch ${launches} were not all copied; \\S+${id} still holds`));
 };
 
 test("a run whose last stop fails every time keeps its instance, names it and waits for no archive", { timeout: 60000 }, async (t) => {
@@ -753,4 +760,59 @@ test('a launch whose call the server errored on is stopped and has its logs copi
   assert.equal(summary.status, 'failed');
   assert.deepEqual(stopCalls(), ['{}', '{"remove":true}']);
   assert.deepEqual(await copiedLogs(out, 1), logsOf(1));
+});
+
+test('a run stopped while its builds run ends every builder, waits for each to clean up, builds nothing more and is canceled', { timeout: 120000 }, async (t) => {
+  const dir = await checkDir(t);
+  const builder = path.join(dir, 'builder.mjs');
+  await fs.writeFile(builder, `import fs from 'fs';
+const at = (what) => ${JSON.stringify(dir)} + '/' + what + '-' + process.argv[4];
+process.on('SIGTERM', () => setImmediate(() => { fs.writeFileSync(at('cleaned'), ''); process.exit(143); }));
+fs.writeFileSync(at('started'), '');
+setInterval(() => { if (!fs.existsSync(at('started'))) process.exit(1); }, 100);
+`);
+  process.env.BROFORCE_BUILD_CMD = `'${process.execPath}' '${builder}'`;
+  const found = async (what) => (await fs.readdir(dir)).filter((name) => name.startsWith(`${what}-`)).sort();
+  t.after(() => { delete process.env.BROFORCE_BUILD_CMD; });
+  answerRunTestScript(() => passed);
+  const plays = [{ id: 'p', steps: ping }];
+  const running = runChecks(t, [
+    { check: 'c', sides: ['head'], subject: 'one', builds: { one: { repo: 'A', commit: 'r1' }, two: { repo: 'B', commit: 'r2' }, after: { repo: 'C', commit: 'r3', with: ['one'] } }, plays },
+    { check: 'd', sides: ['head'], builds: { mod: { repo: 'D', commit: 'r4' } }, plays },
+  ], [], { dir });
+  await until(async () => (await found('started')).length === 2, t, running, 'both builders running');
+  process.emit('SIGTERM', 'SIGTERM');
+  const { summary, code } = await running;
+
+  assert.deepEqual([await found('started'), await found('cleaned')], [['started-r1', 'started-r2'], ['cleaned-r1', 'cleaned-r2']]);
+  assert.deepEqual([summary.status, summary.exit, code, summary.parts.run.reason], ['canceled', 1, 1, 'SIGTERM arrived'], logged);
+  assert.notEqual(summary.endedAt, null);
+  assert.deepEqual(summary.plays.map(({ check, status, reason }) => [check, status, reason]), [['c', 'not run', 'SIGTERM arrived'], ['d', 'not run', 'SIGTERM arrived']]);
+  assert.equal(serverStarts.length, 0);
+});
+
+test('a run stopped after one of its builds failed prints that failure and none of the builds the stop ended', { timeout: 120000 }, async (t) => {
+  const dir = await checkDir(t);
+  const builder = path.join(dir, 'builder.mjs');
+  await fs.writeFile(builder, `if (process.argv[4] === 'r1') {
+  console.error('no such target');
+  process.exit(1);
+}
+setInterval(() => {}, 1000);
+`);
+  process.env.BROFORCE_BUILD_CMD = `'${process.execPath}' '${builder}'`;
+  const spawned = ({ process: child }) => child.once('close', () => {
+    if (child.spawnargs.includes('r1')) setImmediate(() => process.emit('SIGTERM', 'SIGTERM'));
+  });
+  diagnostics.subscribe('child_process', spawned);
+  t.after(() => {
+    diagnostics.unsubscribe('child_process', spawned);
+    delete process.env.BROFORCE_BUILD_CMD;
+  });
+  answerRunTestScript(() => passed);
+  const { summary } = await runChecks(t, [{ check: 'c', sides: ['head'], subject: 'one', builds: { one: { repo: 'A', commit: 'r1' }, two: { repo: 'B', commit: 'r2' } }, plays: [{ id: 'p', steps: ping }] }], [], { dir });
+
+  assert.match(logged, /\nThe build of one on head at r1 failed: .*\nno such target\n/s);
+  assert.doesNotMatch(logged, /at r2 failed/);
+  assert.deepEqual([summary.status, summary.exit, summary.parts.run.reason], ['canceled', 1, 'SIGTERM arrived'], logged);
 });

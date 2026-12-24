@@ -273,7 +273,7 @@ test('every shipped test script prepares with its declared defaults, library pat
   }
 });
 
-async function writeTestScript(t, steps) {
+async function writeTestScript(t, steps, fields = {}) {
   const { mkdtemp, writeFile, rm } = await import('fs/promises');
   const { tmpdir } = await import('os');
 
@@ -281,7 +281,7 @@ async function writeTestScript(t, steps) {
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const scriptPath = path.join(dir, 'expectations.json');
-  await writeFile(scriptPath, JSON.stringify({ name: 'Expectations', steps }), 'utf-8');
+  await writeFile(scriptPath, JSON.stringify({ name: 'Expectations', ...fields, steps }), 'utf-8');
   return scriptPath;
 }
 
@@ -349,6 +349,16 @@ test('an unmet expectation fails the step and stops the script', async (t) => {
     'expected success=false, got true',
     'expected result to contain "CS0122"',
   ]);
+});
+
+test('a step that fails where success was expected says its own error\'s first line, thrown or replied', async (t) => {
+  const step = { command: 'execute_code', params: { code: 'x' }, expect: { success: true, contains: ['done'] } };
+  const scriptPath = await writeTestScript(t, [step, step], { continueOnFailure: true });
+  const client = stubClient([{ success: false, error: 'IOException: Access denied\n  Statement at (3,1)' }, new Error('Main thread timeout\nat MainThreadDispatcher')]);
+
+  const run = await runTestScript(scriptPath, client);
+  assert.deepEqual(run.failures.map(({ error }) => error), ['expected success=true, got false: IOException: Access denied', 'expected success=true, got false: Main thread timeout']);
+  assert.equal(run.results[0].error, 'Unmet expectations: expected success=true, got false: IOException: Access denied; expected result to contain "done"');
 });
 
 test('a thrown command satisfies an expectation of failure', async (t) => {

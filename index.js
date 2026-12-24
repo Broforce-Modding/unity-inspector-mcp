@@ -17,7 +17,7 @@ import { fileURLToPath } from 'url';
 
 import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, capitalized, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, defaultProcReader, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, processIdentityLive, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
-import { IGNORE_SIGNALS_FLAG, INSTANCE_ID_ENV, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot, withUserTempDirs } from './lib/instance.js';
+import { IGNORE_SIGNALS_FLAG, INSTANCE_ID_ENV, LAUNCH_LABELS_ENV, LAUNCH_LABELS_META, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot, withUserTempDirs } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
 import { tokenizeCommand } from './lib/command-line.js';
 import { backdropColor, screenshotReply } from './lib/backdrop.js';
@@ -2445,7 +2445,7 @@ async function switchedAwayNote(previousTarget, nextTarget) {
     `Switch back and use stop_game to stop it.`;
 }
 
-async function launchGame(args, signal, order) {
+async function launchGame(args, signal, order, labels) {
   if (args.steam && ownInstanceMode()) {
     throw new Error(
       `launch_game's steam: true is refused: this server serves only its own game instance, which ${INSTANCE_ID_ENV} ` +
@@ -2469,13 +2469,13 @@ async function launchGame(args, signal, order) {
   if (nextTarget !== 'instance') return launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper: null });
   const stopper = instanceLaunchStopper(order);
   try {
-    return await launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper });
+    return await launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper, labels });
   } finally {
     instanceLaunchStops.delete(stopper);
   }
 }
 
-async function launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper }) {
+async function launchResolved({ args, signal, launcher, hasInstance, nextTarget, stopper, labels }) {
   const previousTarget = reportedTarget();
   const config = nextTarget === 'instance' ? sessionInstance() : userGame();
   // A launch that meant to start this session's instance and could not has to say why, in the
@@ -2572,7 +2572,7 @@ async function launchResolved({ args, signal, launcher, hasInstance, nextTarget,
   try {
     await setTarget(nextTarget);
     if (config.isAgentInstance) release = await acquireInstanceOp();
-    return await launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped: stopper?.signal ?? null });
+    return await launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes, beforeSwitch, releaseInstance, stopped: stopper?.signal ?? null, labels });
   } finally {
     await withdrawWrapperArgs(launch.prepare);
     releaseInstance();
@@ -2612,7 +2612,7 @@ function launchEndedByStop({ config, launch, withTargetNotes, note = null, spawn
   });
 }
 
-async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes: targetNotes, beforeSwitch, releaseInstance, stopped }) {
+async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasInstance, launch, requested, vanilla, withTargetNotes: targetNotes, beforeSwitch, releaseInstance, stopped, labels }) {
   let launcherStderr = null;
   let spawned = 0;
   const withTargetNotes = async (payload) => {
@@ -2719,7 +2719,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
   if (args.restart && (config.isAgentInstance || gameRunning || (await isGameRunning(config)) === true)) {
     unityClient.disconnect('launch_game restarted the game before this command was answered');
     const signalRefusal = await steamKillRefusal(launcher);
-    const killResult = await killGame({ config: activeConfig(), signalRefusal, seenRunning: ownsGame });
+    const killResult = await killGame({ config: activeConfig(), signalRefusal, seenRunning: ownsGame, env: { ...process.env, [LAUNCH_LABELS_ENV]: labels?.stop } });
     stoppedFirst = !config.isAgentInstance || killResult.killed === true;
     console.error(`launch_game: ${killResult.detail}`);
 
@@ -2757,7 +2757,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
       const child = await spawnDetached(launch.command, launch.args, {
         stderrTo: outputFile ? { file: outputFile, limitBytes: LAUNCH_OUTPUT_LIMIT_BYTES } : null,
         stdoutToo: config.isAgentInstance,
-        env: config.isAgentInstance ? process.env : withUserTempDirs(),
+        env: config.isAgentInstance ? { ...process.env, [LAUNCH_LABELS_ENV]: labels?.launch } : withUserTempDirs(),
       });
       if (config.isAgentInstance) {
         runningInstanceLaunches++;
@@ -3126,7 +3126,7 @@ async function markInstanceGone(config) {
   }
 }
 
-async function stopGame(args, order) {
+async function stopGame(args, order, labels) {
   const pointed = activeConfig();
   if (pointed.remote) {
     return {
@@ -3183,7 +3183,7 @@ async function stopGame(args, order) {
       };
     } else {
       unityClient.disconnect('stop_game stopped the game before this command was answered');
-      killResult = await killGame({ config, signalRefusal });
+      killResult = await killGame({ config, signalRefusal, env: { ...process.env, [LAUNCH_LABELS_ENV]: labels?.stop } });
     }
 
     const survivorsLeft = (killResult.survivors ?? []).length > 0 || Boolean(killResult.unknown);
@@ -3960,11 +3960,11 @@ async function callTool(request, signal) {
       }
 
       case "launch_game":
-        result = await launchGame(args, signal, order);
+        result = await launchGame(args, signal, order, uncut ? request.params._meta?.[LAUNCH_LABELS_META] : undefined);
         break;
 
       case "stop_game":
-        result = await stopGame(args, order);
+        result = await stopGame(args, order, uncut ? request.params._meta?.[LAUNCH_LABELS_META] : undefined);
         break;
 
       default:

@@ -45,6 +45,7 @@ Use to run test scripts on more than one build, and to show a change to a bro, a
 3. Set `backdrop: "#404040"` on a record whose bro is judged, and each still's `crop` and `scale` to the geometry the review publishes.
 4. The runner holds a play whose script has a `record` step, a `waitFor` step or a plan with `cond` or `until`; set `hold: true` in any other play's script whose `wait` and `until` steps must count frames.
 5. Compare held takes by frames, never wall time. Time anything inside a held take by frames or `Time.deltaTime`, never `Time.unscaledDeltaTime`, `Time.unscaledTime`, `Time.realtimeSinceStartup` or an absolute `Time.time`. Compare a stored `Time.time` with `LevelSeed.LevelTime()`, as step 5 of Writing a script says.
+6. When a play needs a game nothing has played in, or reads what the game kept after a quit, give it `start` (`docs/checks.md` › The check file).
 
 ### Declared reads
 
@@ -74,9 +75,8 @@ Use to run test scripts on more than one build, and to show a change to a bro, a
 ### Running and reading a check
 
 1. Run `node game.js check <check file> --out <new folder> --build head.<role>=<rev> --build base.<role>=<rev>`, the folder under the check set's `results/`, first with `--only <check>/<play>` for each new play, then for the whole check once each play is complete and its items hold.
-2. Read `summary.json`'s `status`, each play's status and `recoveries`. For a take not complete, read its try's `play.json` and `results.json` as Reading a run directs.
+2. Follow `docs/checks.md` › Reading a failed run. Read the `play.json` and `results.json` of the last try of a take not complete as Reading a run directs.
 3. Read each clip's `clips` entry in its try's `results.json`. When the sides' `levelSeed`s differ, fix step 2 of Writing the plays and rerun. When `offscreenFrames` is above 0, or a `follow: false` clip's sidecar `broX`/`broY` leave the box, fix the `box` or `offset` and rerun; when `noCharacterFrames` is above 0 and the play means the bro to be there, start the record once he exists (`waitFor` on `bro.enabled == true`).
-4. On a run its accounting failed, read each `launches/<n>/accounting.json`'s `entries`, `issues`, `issuesNote` and missing logs, and trace each entry and Issue to its cause in source, or show it in a vanilla or default-branch run of the same steps.
 
 ## Reading a run
 
