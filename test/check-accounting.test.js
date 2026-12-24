@@ -7,6 +7,7 @@ import path from 'path';
 
 const { accountLaunch } = await import('../lib/check/accounting.js');
 const { copyLaunchArchive } = await import('../lib/check/archive.js');
+const { groupEntries, parsePlayerLog } = await import('../lib/log-delta.js');
 
 const PLAYER_LOG = '[Manager] Initialize.\n[BroMaker] [Error] the fixture failed\n';
 
@@ -107,4 +108,61 @@ test("the exit-time projectile null reference is credited to the patched Map.Rem
     const { entries } = accountLaunch({ launch: 1, logs: {}, texts: { player, umm: null, output: null } });
     assert.deepEqual(entries.map(({ source, frame }) => ({ source, frame })), [{ source: 'Unity', frame: 'Map.RemoveProjectile' }], player);
   }
+});
+
+test("a Unity call takes its severity from the mod's log type line above it, which is itself counted nowhere", () => {
+  const player = [
+    '[Unity Inspector Mod] Next Unity log call: Error',
+    'Screen position out of view frustum (screen pos 960.000000, 540.000000) (Camera rect 0 0 1920 1080)',
+    ' ',
+    '(Filename:  Line: 101)',
+    '',
+    '',
+  ].join('\n');
+  const { summary, bySource } = groupEntries(parsePlayerLog(player, { includePrefixed: true }));
+  assert.deepEqual(summary, { lines: 3, errors: 1, warnings: 0, floods: 0 });
+  assert.deepEqual(bySource.map(({ source }) => source), ['Unity']);
+});
+
+test('a typed Unity call is one entry named by its whole message, whatever lines and blank lines it holds', () => {
+  const player = [
+    '[Unity] <color=red>Screen position out of view frustum (screen pos 960.000000, 540.000000)',
+    'Camera rect 0 0 1920 1080',
+    'Scene hierarchy path "MapController/Pig(Clone)"</color>',
+    '[Unity Inspector Mod] Next Unity log call: Error',
+    'Screen position out of view frustum (screen pos 960.000000, 540.000000)',
+    'Camera rect 0 0 1920 1080',
+    'Scene hierarchy path "MapController/Pig(Clone)"',
+    ' ',
+    '(Filename:  Line: 0)',
+    '',
+    '[Unity Inspector Mod] Next Unity log call: Exception',
+    'InvalidOperationException: probe',
+    '',
+    'UnityEngine.Debug:LogException(Exception)',
+    'OnceThrower:Update()',
+    ' ',
+    '(Filename:  Line: -1)',
+    '',
+    '',
+  ].join('\n');
+  const { entries } = accountLaunch({ launch: 1, logs: {}, texts: { player, umm: null, output: null } });
+  assert.deepEqual(entries.map(({ severity, text, count, frame }) => ({ severity, text, count, frame })), [
+    { severity: 'exception', text: 'InvalidOperationException: probe', count: 1, frame: 'OnceThrower:Update' },
+    {
+      severity: 'error',
+      text: 'Screen position out of view frustum (screen pos 960.000000, 540.000000) Camera rect 0 0 1920 1080 Scene hierarchy path "MapController/Pig(Clone)"',
+      count: 1,
+      frame: null,
+    },
+  ]);
+});
+
+test('a launch that logged hundreds of thousands of messages is accounted, from the player log and from the output', () => {
+  const text = '[Mod] spawned\n'.repeat(200000);
+  const { entries } = accountLaunch({ launch: 1, logs: {}, texts: { player: text, umm: null, output: text } });
+  assert.deepEqual(entries.map(({ source, severity, count }) => ({ source, severity, count })), [
+    { source: 'Mod', severity: 'flood', count: 200000 },
+    { source: 'output', severity: 'flood', count: 200000 },
+  ]);
 });

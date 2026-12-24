@@ -583,6 +583,17 @@ test('read_log filters case-insensitively and then takes the last lines of the m
   assert.equal(none.returnedLines, 0);
 });
 
+test("a read_log filter never matches the mod's log type lines, which a read without one keeps", async (t) => {
+  const typed = '[Unity Inspector Mod] Next Unity log call: Error';
+  const file = await withLog(t, `an error\n${typed}\nScreen position out of view frustum\n`);
+
+  assert.equal((await readLog({ filter: 'error', lines: 1 })).content, 'an error');
+  assert.equal((await readNew({ filter: 'error' })).content, 'an error');
+  await fs.appendFile(file, `${typed}\nnew error\n${typed}\n`);
+  assert.equal((await readNew({ filter: 'error', lines: 1 })).content, 'new error');
+  assert.equal((await readLog({ lines: 1 })).content, typed);
+});
+
 test('read_log refuses a filter that is not a string, and reads a null one as no filter', async (t) => {
   await withLog(t, numbered(3));
 

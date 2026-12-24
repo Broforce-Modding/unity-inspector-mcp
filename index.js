@@ -35,7 +35,7 @@ import {
   unknownArgumentsProblem,
   withoutNullArguments,
 } from './lib/script-library.js';
-import { START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, markLogEnd, markedStart, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
+import { LOG_TYPE_LINE, START_TIME_TOLERANCE_MS, fileIdOf, isPlayerLogName, linesBackward, markLogEnd, markedStart, readGuard, sameLogRun, sameRun } from './lib/log-delta.js';
 import { STALE_CODE_NOTICE_START, changedSince, serverCodeFiles } from './lib/stale-code.js';
 import { checkedLogMirrorPaths, csString, logMirrorPaths, mirroredGame, removeLogMirror, withLogMirrors } from './lib/remote-files.js';
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
@@ -618,7 +618,7 @@ function tailReply(resolved, kept, available, readerCut) {
 const lineFilter = (filter) => {
   if (!filter) return () => true;
   const wanted = filter.toLowerCase();
-  return (line) => line.toLowerCase().includes(wanted);
+  return (line) => !LOG_TYPE_LINE.test(line) && line.toLowerCase().includes(wanted);
 };
 
 async function readLogTail(resolved, { count, filter }) {
