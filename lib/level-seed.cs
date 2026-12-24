@@ -1847,7 +1847,7 @@
             System.Reflection.FieldInfo field = type == null ? null : AccessTools.DeclaredField(type, part[1]);
             if (field == null || !field.IsStatic) throw new Exception("no static field " + part[0] + "." + part[1] + " to put back at the seeded load");
             fields.Add(field);
-            values.Add(Convert.ChangeType(part[2], field.FieldType, System.Globalization.CultureInfo.InvariantCulture));
+            values.Add(field.FieldType.IsArray ? null : Convert.ChangeType(part[2], field.FieldType, System.Globalization.CultureInfo.InvariantCulture));
         }
     }
 
@@ -2679,7 +2679,12 @@
         if (!replayPending) return;
         replayPending = false;
         if (replayKey != null) replayKey.SetValue(null, "");
-        for (int i = 0; i < launchFields.Count; i++) launchFields[i].SetValue(null, launchValues[i]);
+        for (int i = 0; i < launchFields.Count; i++)
+        {
+            Array held = launchFields[i].GetValue(null) as Array;
+            if (held != null) Array.Clear(held, 0, held.Length);
+            else launchFields[i].SetValue(null, launchValues[i]);
+        }
         if (!World.Generation.MapGenV4.ProcGenGameMode.isEnabled || GameState.Instance.loadMode != MapLoadMode.Generated)
         {
             for (int i = 0; i < rogueforceFields.Count; i++) rogueforceFields[i].SetValue(null, rogueforceValues[i]);
