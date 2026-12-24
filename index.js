@@ -64,7 +64,7 @@ const INSTANCE_LAUNCH_POLL_TIMEOUT_MS = 180000;
 // A vanilla launch has nothing to poll, so the launch command's own exit is the only verdict
 const VANILLA_EXIT_WAIT_MS = 45000;
 
-// The launcher refuses at its instance cap with this exit status and nothing else
+// Only a refusal while a machine the launcher tried was at its instance cap exits with this status
 const INSTANCE_CAP_EXIT = 75;
 const PORT_FILE_POLL_MS = 250;
 // How often a first launch looks for the directory the launcher is creating, to claim the id in it
@@ -303,7 +303,7 @@ const launchTiming = {
   capPollMs: 5000,
   capWaitMs: 120000,
   portWaitMs: 60000,
-  portReservationMs: 180000,
+  launchedPortMs: 180000,
   instanceBudgetMs: INSTANCE_LAUNCH_POLL_TIMEOUT_MS,
   argsHelpGraceMs: 1500,
   launchOutputMs: 2000,
@@ -2876,7 +2876,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
         success: false,
         launchCommand: launch.display,
         state: "cap-reached",
-        message: `The configured launcher was at its instance cap and ${refused}, so instance ${config.id} was not started.` +
+        message: `The configured launcher ${refused}, so instance ${config.id} was not started.` +
           (await launchOutputQuote(config, launcherStderr)),
         ...(ignoredArgsNote ? { note: ignoredArgsNote } : {}),
       });
@@ -2929,7 +2929,7 @@ async function launchOnTarget({ args, signal, launcher, config, nextTarget, hasI
         await pointClientAtTarget();
       } else {
         launchedPort = taken.port;
-        launchedPortUntil = Math.floor((await fileMtimeMs(config.portFile)) ?? Date.now()) + launchTiming.portReservationMs;
+        launchedPortUntil = Math.floor((await fileMtimeMs(config.portFile)) ?? Date.now()) + launchTiming.launchedPortMs;
         pointClient(launchedPort, config);
       }
       // The next command re-checks ownership, and a scan from before the launch would deny it

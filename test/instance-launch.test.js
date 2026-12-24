@@ -345,7 +345,7 @@ test('a cap that never frees ends at capWaitMs, quoting the launcher\'s last ref
   const afterLastRefusal = repliedAt - refusals.at(-1);
   assert.ok(Number(waited[1]) * 1000 <= capWaitMs + longestGap + afterLastRefusal + 50, `the cap wait overran: ${waited[1]}s against a ${capWaitMs}ms capWaitMs, refusals at most ${longestGap}ms apart and the reply ${afterLastRefusal}ms after the last`);
   assert.ok(launches <= Math.floor(capWaitMs / capPollMs) + 2, `${launches} launches in a ${capWaitMs}ms wait polled every ${capPollMs}ms`);
-  assert.match(result.message, new RegExp(`^The configured launcher was at its instance cap and refused each of its ${launches} launches over \\d+\\.\\ds, so instance ${SESSION} was not started\\.`));
+  assert.match(result.message, new RegExp(`^The configured launcher refused each of its ${launches} launches over \\d+\\.\\ds, so instance ${SESSION} was not started\\.`));
   assert.ok(result.message.endsWith(
     `\n\nLast lines of the launcher's output:\nError: cap reached: 2 of 2 slots in use by: busy-one, busy-two (refusal ${launches})`,
   ), result.message);
@@ -2455,25 +2455,25 @@ test('two launches for opposite targets at once: the second is refused, not swit
   assert.equal(ran.target, activeTarget(), 'the launch that ran ended pointed somewhere else');
 });
 
-test('a launch does not use its allocated port past the contract\'s reservation', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a launch stops trying its allocated port once launchedPortMs has passed', { timeout: 30000, skip: !isLinux }, async (t) => {
   setProcReader(fakeProcReader({}));
   t.after(() => setProcReader(null));
-  configureLaunchTiming({ instanceBudgetMs: 1500, portReservationMs: 0 });
-  t.after(() => configureLaunchTiming({ portReservationMs: 180000 }));
+  configureLaunchTiming({ instanceBudgetMs: 1500, launchedPortMs: 0 });
+  t.after(() => configureLaunchTiming({ launchedPortMs: 180000 }));
 
   const hellosBefore = inspector.hellos.length;
   const expired = payload(await launch(t));
   assert.equal(expired.success, false, expired.message);
   assert.equal(expired.state, 'no-port');
-  assert.equal(inspector.hellos.length, hellosBefore, 'the poll connected to a port past its reservation');
+  assert.equal(inspector.hellos.length, hellosBefore, 'the poll connected to a port past launchedPortMs');
 });
 
-test('a launch uses its allocated port while the contract keeps it reserved', { timeout: 30000, skip: !isLinux }, async (t) => {
+test('a launch tries its allocated port within launchedPortMs', { timeout: 30000, skip: !isLinux }, async (t) => {
   setProcReader(fakeProcReader({}));
   t.after(() => setProcReader(null));
 
-  const reserved = payload(await launch(t));
-  assert.equal(reserved.success, true, reserved.message);
+  const tried = payload(await launch(t));
+  assert.equal(tried.success, true, tried.message);
 });
 
 async function runningInstanceGame() {
