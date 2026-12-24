@@ -76,9 +76,8 @@ while [ "\${1#-}" != "\${1:-}" ] && [ "$1" != --help ] && [ "$1" != --args-help 
 
 case "$1" in
   --help)
-    [ -f "$root/slow-help" ] && sleep 2
-    # Outlasts the probe budget the test sets
-    [ -f "$root/hang-help" ] && exec sleep 5
+    # Outlasts the test, not only the probe budget it sets
+    [ -f "$root/hang-help" ] && exec sleep 60
     # A --help that could not answer settles nothing, and is asked again
     [ -f "$root/help-fails" ] && exit 3
     # The next <help-fails-count> asks fail as that one does, and the one after answers
@@ -133,9 +132,12 @@ if [ "$action" = launch ]; then
   fi
 fi
 
-# A launcher creates a missing instance as the first act of its launch
+# A launcher creates a missing instance as the first act of its launch: with create-late, once released
 if [ "$action" = launch ] && [ ! -d "$dir" ]; then
-  [ -f "$root/create-late" ] && sleep 1
+  if [ -f "$root/create-late" ]; then
+    waited=0
+    while [ ! -f "$root/create-late-released" ] && [ "$waited" -lt 1200 ]; do sleep 0.05; waited=$((waited + 1)); done
+  fi
   mkdir -p "$dir/profile"
 fi
 # A stop or remove of an id with no instance creates none
@@ -168,11 +170,11 @@ case "$action" in
       stamp "launch: copying the stage"
       printf 'launch: copying the stage\\n' >&2
       waited=0
-      while [ ! -f "$root/outlive-server-gone" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      while [ ! -f "$root/outlive-server-gone" ] && [ "$waited" -lt 1200 ]; do sleep 0.1; waited=$((waited + 1)); done
       printf 'launch: still copying the stage after the server that started it went\\n' >&2
       : > "$root/outlive-wrote"
       waited=0
-      while [ ! -f "$root/outlive-release" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
+      while [ ! -f "$root/outlive-release" ] && [ "$waited" -lt 1200 ]; do sleep 0.1; waited=$((waited + 1)); done
       write_endpoint
       rmdir "$dir/.launch-lock"
       stamp "launch: ready on another machine"
@@ -185,7 +187,8 @@ case "$action" in
     fi
     if [ -f "$root/slow-launch" ]; then
       stamp "launch: still setting the instance up"
-      sleep 3
+      waited=0
+      while [ ! -f "$root/slow-launch-released" ] && [ "$waited" -lt 1200 ]; do sleep 0.05; waited=$((waited + 1)); done
       stamp "launch: set up"
       exit 0
     fi
@@ -212,6 +215,11 @@ case "$action" in
     if [ -s "$root/held-launch" ]; then
       stamp "launch: copying the stage"
       sleep "$(cat "$root/held-launch")"
+    fi
+    # A launch held until the test releases this launcher's own pid
+    if [ -f "$root/held-by-pid" ]; then
+      waited=0
+      while [ ! -f "$root/released-$$" ] && [ "$waited" -lt 1200 ]; do sleep 0.05; waited=$((waited + 1)); done
     fi
     if [ -s "$root/cap-refusals" ]; then
       left=$(cat "$root/cap-refusals")
@@ -278,7 +286,7 @@ case "$action" in
     if [ -s "$root/launch-pid" ]; then
       kill -TERM "$(cat "$root/launch-pid")" 2>/dev/null
       waited=0
-      while [ -f "$root/launch-pid" ] && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+      while [ -f "$root/launch-pid" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
     fi
     if [ ! -f "$dir/endpoint" ] && [ -s "$root/stop-leaves-lost" ]; then
       write_lost "$(cat "$root/stop-leaves-lost")"

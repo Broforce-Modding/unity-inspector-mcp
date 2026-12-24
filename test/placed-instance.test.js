@@ -152,8 +152,9 @@ test('an endpoint record is read by the declared remote\'s own rules', () => {
   }
 });
 
-test('the record is carried on the memoized config as placed, never remote, and updated in place', { timeout: 30000, skip: !isLinux }, async () => {
+test('the record is carried on the memoized config as placed, never remote, and updated in place', { timeout: 30000, skip: !isLinux }, async (t) => {
   await resolveTarget();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const config = sessionInstance();
   assert.equal(config.endpointFile, endpointFile);
   assert.equal(config.placed, null, 'an instance with no record is a local one');
@@ -288,6 +289,7 @@ test('a record gone lost, a dead watcher or a malformed record during a command 
   const address = { host: '127.0.0.1', port: stub.port, tokenFile };
   unityClient.silenceWindowMs = 3000;
   t.after(() => { unityClient.silenceWindowMs = NO_PROGRESS_MS; });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
 
   for (const record of [
     { ...address, watch: WATCH, state: 'lost', reason: 'the connection dropped' },
@@ -301,7 +303,12 @@ test('a record gone lost, a dead watcher or a malformed record during a command 
     await until(() => stub.lines.length === sent + 1, t, command);
     const seen = calls.length;
     await until(() => statsAfter(calls, seen) >= 1, t, command);
+    const { placed } = sessionInstance();
     await writeEndpointRecord(instanceDir, record);
+    // Past the 750ms a read of the record is reused for
+    t.mock.timers.tick(1000);
+    await until(() => sessionInstance().placed !== placed, t, command);
+    t.mock.timers.tick(2000);
     await assert.rejects(command, /^Error: Command timeout after 3000ms/, `a crash verdict for ${JSON.stringify(record)}`);
   }
 });
@@ -1146,18 +1153,20 @@ test('launch_game\'s readiness poll waits out a token refusal', { timeout: 60000
 
 test('wait_for_game whose token copy never lands ends at its deadline in the launcher\'s token wording', { timeout: 30000, skip: !isLinux }, async (t) => {
   const { stub, tokenFile } = await placedGame(t, (request, socket) => reply(socket, request.id, {}));
-  stub.hello = 'refuse';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  stub.hello = () => {
+    t.mock.timers.tick(500);
+    return 'refuse';
+  };
   await resolveTarget();
 
-  const started = Date.now();
-  const result = JSON.parse((await call('wait_for_game', { timeout: 1.5, interval: 0.25 })).content[0].text);
-  assert.ok(Date.now() - started >= 1400, `the wait ended after ${Date.now() - started}ms`);
+  const result = JSON.parse((await calledInTest(t, 'wait_for_game', { timeout: 1.5, interval: 0.25 })).content[0].text);
   assert.equal(result.success, false);
   assert.equal(result.state, 'handshake-refused');
   assert.ok(result.attempts > 1, `${result.attempts} attempts`);
   assert.match(placedWording(result.message), new RegExp(`^The Unity Inspector Mod refused the token in ${escaped(tokenFile)}\\. Invalid token ` +
     `The configured launcher copies the game's new token into tokenFile ${escaped(tokenFile)} within 2s of a change, and the next ` +
-    `command reads it again: ${escaped(hold('reads up'))}\\. The token was still refused after [\\d.]+s \\(${result.attempts} attempts\\)\\.$`));
+    `command reads it again: ${escaped(hold('reads up'))}\\. The token was still refused after 1\\.5s \\(${result.attempts} attempts\\)\\.$`));
 });
 
 test('a local instance and a declared remote still end the wait at the first token refusal', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -1417,14 +1426,13 @@ test('a close on a record that already reads lost is answered at once, not after
   await resolveTarget();
   await unityClient.connect();
 
-  const started = Date.now();
+  // An answer held for the settle never comes on this clock
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   await assert.rejects(unityClient.sendCommand('list_campaigns', {}, 15000), (err) => {
     assert.equal(placedWording(err.message), `The connection to instance ${SESSION}'s game was closed while the command ran, so ` +
       `the command may have run: ${hold('reads lost (the link dropped)')}. Check the game before repeating it.`);
     return true;
   });
-  // The settle is 6s, so an answer inside half of it was never held for it
-  assert.ok(Date.now() - started < 3000, `a lost record's close was answered after ${Date.now() - started}ms`);
   onlyWatcherStats(calls);
 });
 

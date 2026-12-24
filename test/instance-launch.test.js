@@ -59,9 +59,6 @@ const neitherWritten = `neither an inspector port has been written to ${portFile
 const control = (name, contents) => fs.writeFile(path.join(root, name), contents);
 const clearControl = (name) => fs.rm(path.join(root, name), { force: true });
 
-const slowLaunchFinished = () => until(async () =>
-  (await fs.readFile(path.join(instanceDir, 'launch.log'), 'utf8').catch(() => '')).includes('launch: set up'));
-
 async function launcherCalls() {
   try {
     return (await fs.readFile(callsLog, 'utf8')).split('\n').filter(Boolean);
@@ -79,7 +76,7 @@ beforeEach(async () => {
   process.env.CLAUDE_SESSION_ID = SESSION;
   await fs.rm(instanceDir, { recursive: true, force: true });
   await fs.rm(callsLog, { force: true });
-  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'slow-help', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'launch-terminated', 'stop-refused', 'held-launch', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released', 'help-fails-count']) await clearControl(name);
+  for (const name of ['cap-refusals', 'launch-fails', 'skip-port', 'slow-launch', 'slow-launch-released', 'slow-fail', 'stderr-only', 'decoy-port', 'bad-port', 'list-fails-after', 'list.json', 'stop-leaves-survivor', 'user-game-stopped', 'owner-at-launch', 'creates-nothing', 'stop-fails', 'help-fails', 'no-instance-mode', 'hang-help', 'create-late', 'create-late-released', 'launch-terminated', 'stop-refused', 'held-launch', 'held-by-pid', 'cap-refusal-times', 'held-until-stop', 'held-stopped', 'stop-held', 'stop-holding', 'stop-released', 'cap-refusal-pids', 'empties-log', 'port-then-fail', 'port-then-fail-released', 'help-fails-count']) await clearControl(name);
   await control('allocated-port', String(inspector.port));
 });
 
@@ -151,11 +148,12 @@ test('launch_game starts this session\'s instance and reads the allocated port b
 });
 
 // A mod whose answer to the launch's scene-load read is `pending`, null once the game's own startup loads are done
-async function startingInspector(t) {
+async function startingInspector(t, onRead = () => {}) {
   const mod = { pending: 'the game is still on its LoadingScreen scene', reads: 0 };
   const server = await startStubServer((request, socket) => {
     if (request.method !== 'execute_code') return reply(socket, request.id, {});
     mod.reads++;
+    onRead();
     reply(socket, request.id, { success: true, result: mod.pending, resultSet: true, output: '' });
   });
   t.after(() => server.close());
@@ -176,19 +174,16 @@ test('launch_game answers only once the game\'s own startup scene loads are done
 });
 
 test('a launch whose startup scene loads never settle fails at the instance budget, naming what is pending', { timeout: 30000, skip: !isLinux }, async (t) => {
-  const mod = await startingInspector(t);
-  const instanceBudgetMs = 1500;
-  configureLaunchTiming({ instanceBudgetMs });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await startingInspector(t, () => t.mock.timers.tick(500));
+  configureLaunchTiming({ instanceBudgetMs: 1500 });
 
-  const started = Date.now();
   const result = payload(await launch(t));
 
   assert.equal(result.success, false, result.message);
   assert.equal(result.state, 'unsettled');
-  assert.match(result.message, /The game answers, but its scene loads had not settled after [\d.]+s \(\d+ attempts\): the game is still on its LoadingScreen scene/);
+  assert.match(result.message, /The game answers, but its scene loads had not settled after 1\.5s \(\d+ attempts\): the game is still on its LoadingScreen scene/);
   assert.match(result.message, /call wait_for_game to keep waiting for it/);
-  assert.ok(Date.now() - started >= instanceBudgetMs, `answered ${Date.now() - started}ms in`);
-  assert.ok(mod.reads >= 2, `${mod.reads} reads`);
 });
 
 test('a launch that finds the instance already running names the game it would have started', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -421,13 +416,12 @@ test('a vanilla launch on an instance reports the game started without mods', { 
 
 test('a vanilla launch waits on the launch command, not on an inspector', { timeout: 90000, skip: !isLinux }, async (t) => {
   // The launcher is still running when the budget runs out, and no port is ever written
-  await control('slow-launch', '1');
+  await control('held-launch', '600');
   instanceGameOnceLaunched();
   t.after(() => setProcReader(null));
-  t.after(slowLaunchFinished);
   const portWaitMs = 60000;
   configureLaunchTiming({ instanceBudgetMs: 500, portWaitMs });
-  const spawns = launchSpawns(t);
+  const held = heldLauncher(t);
 
   const result = payload(await launch(t, { vanilla: true }));
 
@@ -437,7 +431,7 @@ test('a vanilla launch waits on the launch command, not on an inspector', { time
   assert.match(result.message, /still running after 0.5s and was left to finish/);
   assert.doesNotMatch(result.message, /45s/, 'the reported wait is not the one that was spent');
   // A port wait would run its whole length, since this launcher writes no port
-  assert.ok(Date.now() - spawns[0] < portWaitMs, `the vanilla launch waited for a port, answering ${Date.now() - spawns[0]}ms after its command started`);
+  assert.ok(Date.now() - held.calledAt < portWaitMs, `the vanilla launch waited for a port, answering ${Date.now() - held.calledAt}ms after its command started`);
 });
 
 test('a vanilla launch at the cap is reported as the cap, not as a launch', { timeout: 30000, skip: !isLinux }, async (t) => {
@@ -699,30 +693,16 @@ test('at startup the id is taken whenever the instance directory exists, game or
 });
 
 test('the id is claimed as soon as the root is known', { timeout: 30000, skip: !isLinux }, async (t) => {
-  // The launcher takes its time over `--help`, and the old wrapper's takeover wait is running out
-  await control('slow-help', '');
   await fs.mkdir(path.join(instanceDir, 'work'), { recursive: true });
   setProcReader(fakeProcReader({
     4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 },
   }));
   t.after(() => setProcReader(null));
 
-  const started = Date.now();
+  // The old wrapper's takeover wait is running out: with every timer held, a claim that waited on one would never come
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const resolved = resolveTarget();
-
-  let claimedAt = null;
-  while (claimedAt === null && Date.now() - started < 15000) {
-    try {
-      await fs.access(ownerFile);
-      claimedAt = Date.now();
-    } catch {
-      await new Promise((done) => setTimeout(done, 25));
-    }
-  }
-
-  assert.ok(claimedAt !== null, 'the id was never claimed');
-  // Far inside the 15s the old wrapper waits before stopping the game it still thinks it owns
-  assert.ok(claimedAt - started < 12000, `the claim took ${claimedAt - started}ms`);
+  await until(() => existsSync(ownerFile), t, resolved, 'the id\'s claim');
   assert.match((await fs.readFile(ownerFile, 'utf8')).trim(), OWNER_LINE_RE);
   assert.equal(await resolved, 'instance');
 
@@ -1310,6 +1290,7 @@ test('a header with no instancesRoot leaves the session with no target and launc
 test('a launch claims the id while its slow launch command is still running', { timeout: 30000, skip: !isLinux }, async (t) => {
   await assert.rejects(fs.access(instanceDir), 'the id was not new to begin with');
   await control('slow-launch', '1');
+  heldLauncher(t);
   configureLaunchTiming({ portWaitMs: 600 });
 
   const pending = launch(t);
@@ -1317,6 +1298,7 @@ test('a launch claims the id while its slow launch command is still running', { 
   await until(async () => (owner = await fs.readFile(ownerFile, 'utf8').catch(() => '')) !== '', t, pending, 'the id\'s claim');
   assert.match(owner.trim(), OWNER_LINE_RE);
 
+  await control('slow-launch-released', '');
   const result = payload(await pending);
   assert.equal(result.success, false);
   assert.equal(result.state, 'no-port');
@@ -1434,8 +1416,8 @@ for (const { input, pidfile } of [
 }
 
 test('a launcher that has not finished is not a launcher that wrote no port', { timeout: 30000, skip: !isLinux }, async (t) => {
-  await control('slow-launch', '1');
-  t.after(slowLaunchFinished);
+  await control('held-launch', '600');
+  heldLauncher(t);
   configureLaunchTiming({ instanceBudgetMs: 500, launchCommandMs: 500, portWaitMs: 300 });
 
   const result = payload(await launch(t));
@@ -1495,8 +1477,8 @@ test('a port file from an earlier run is not this launch\'s allocation', { timeo
   const anHourAgo = new Date(Date.now() - 3600_000);
   await fs.utimes(portFile, anHourAgo, anHourAgo);
 
-  await control('slow-launch', '1');
-  t.after(slowLaunchFinished);
+  await control('held-launch', '600');
+  heldLauncher(t);
   configureLaunchTiming({ instanceBudgetMs: 500, launchCommandMs: 500, portWaitMs: 400 });
 
   const result = payload(await launch(t));
@@ -1587,31 +1569,28 @@ test('a failed launch quotes only the launch.log lines it wrote', { timeout: 300
 });
 
 test('a failed launcher\'s reply gives its run time, no poll\'s', { timeout: 30000, skip: !isLinux }, async (t) => {
-  const lives = [];
+  // Ahead of the real clock, a port file's modification time would read as older than its launch
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 60000 });
+  const launchers = [];
   setCommandSpawner((command, args, options) => {
     const child = spawn(command, args, options);
     if (args.includes('launch')) {
-      const life = { spawnedAt: Date.now(), exitedAt: null };
-      lives.push(life);
-      child.once('exit', () => { life.exitedAt = Date.now(); });
+      launchers.push(child);
+      t.mock.timers.tick(1000);
+      child.once('exit', () => {
+        t.mock.timers.tick(500);
+        setImmediate(() => t.mock.timers.tick(2000));
+      });
     }
     return child;
   });
   t.after(() => setCommandSpawner());
-  // Between the launcher's own lifetime and its exit counted from the call, give or take the reply's rounding
-  const assertRunTime = (message, calledAt) => {
-    const { spawnedAt, exitedAt } = lives.at(-1);
-    const runTime = Number(message.match(/failed: the launcher exited with status 3 after (\d+\.\d)s\./)?.[1]);
-    assert.ok(runTime >= (exitedAt - spawnedAt) / 1000 - 0.06 && runTime <= (exitedAt - calledAt) / 1000 + 0.06,
-      `${message}: the launcher ran ${exitedAt - spawnedAt}ms and exited ${exitedAt - calledAt}ms into the call`);
-  };
+  const failed = new RegExp(`^\`${escaped(launcher)} instance ${SESSION} launch\` failed: the launcher exited with status 3 after 1\\.5s\\.`);
 
   await control('slow-fail', '1');
-  let calledAt = Date.now();
   const before = payload(await launch(t));
   assert.equal(before.state, 'launcher-failed', before.message);
-  assert.match(before.message, new RegExp(`^\`${escaped(launcher)} instance ${SESSION} launch\` failed: the launcher exited with status 3 after \\d+\\.\\ds\\.`));
-  assertRunTime(before.message, calledAt);
+  assert.match(before.message, failed);
   assert.doesNotMatch(before.message, /attempts/);
   assert.equal(before.attempts, undefined);
   assert.equal('lastError' in before, false, 'a poll that could not have succeeded gives no lastError');
@@ -1619,35 +1598,26 @@ test('a failed launcher\'s reply gives its run time, no poll\'s', { timeout: 300
   // One still running when its port is read fails during the poll, which did run
   await clearControl('slow-fail');
   await control('port-then-fail', '1');
-  const table = conditionalProcReader({}, {
-    when: async () => lives.length >= 2,
+  setProcReader(conditionalProcReader({}, {
+    when: async () => launchers.length >= 2,
     extra: { 4242: { ...FAKE_GAME, cwd: path.join(instanceDir, 'work'), startTicks: 100 } },
-  });
-  // The first table read after the launcher's spawn comes once the wait on the launcher has used its budget, so only the poll after it gets the ceiling
-  setProcReader({
-    ...table,
-    pids: async () => {
-      if (lives.length >= 2) configureLaunchTiming({ instanceBudgetMs: INSTANCE_BUDGET_CEILING_MS });
-      return table.pids();
-    },
-  });
+  }));
   t.after(() => setProcReader(null));
   inspector.hello = 'close';
   t.after(() => { inspector.hello = 'accept'; });
   configureLaunchTiming({ instanceBudgetMs: 700 });
   const hellos = inspector.hellos.length;
-  calledAt = Date.now();
   const launching = launch(t, { launchArgs: '' });
   // The next beforeEach deletes the release inside the launcher's poll, so the cleanup waits for its exit
   t.after(async () => {
     await control('port-then-fail-released', '');
-    await until(() => lives.every((life) => life.exitedAt !== null), 20000);
+    await until(() => launchers.every((child) => child.exitCode !== null || child.signalCode !== null), 20000);
   });
   await until(() => inspector.hellos.length > hellos, t, launching);
   await control('port-then-fail-released', '');
   const during = payload(await launching);
   assert.equal(during.state, 'launcher-failed', during.message);
-  assertRunTime(during.message, calledAt);
+  assert.match(during.message, failed);
   assert.doesNotMatch(during.message, /attempts/);
   assert.equal(during.attempts, undefined);
   assert.equal(during.lastError, 'Connection closed before it was established');
@@ -2352,6 +2322,7 @@ test('a stop sent before a launch never ends it', { timeout: 60000, skip: !isLin
 
 test('a stop in the readiness poll leaves the launch to end no-process', { timeout: 60000, skip: !isLinux }, async (t) => {
   configureLaunchTiming({ instanceBudgetMs: 4000 });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   inspector.hello = 'close';
   t.after(() => { inspector.hello = 'accept'; });
   const hellos = inspector.hellos.length;
@@ -2361,6 +2332,7 @@ test('a stop in the readiness poll leaves the launch to end no-process', { timeo
   await until(() => inspector.hellos.length > hellos, t, launching);
   payload(await stop(t));
   answered.push('stop');
+  t.mock.timers.tick(4000);
 
   const launched = payload(await launching);
   assert.deepEqual(answered, ['stop', 'launch']);
@@ -2598,14 +2570,17 @@ for (const name of ['execute_script', 'unload_script']) {
 test('a shutdown during a brand-new instance\'s launch waits for its creation claim', { timeout: 30000, skip: !isLinux }, async (t) => {
   const { shutdownServer } = await import('../index.js');
   await control('create-late', '1');
+  heldLauncher(t);
   await resolveTarget();
 
   const launching = launch(t);
   await until(async () => (await launcherCalls()).includes(`instance ${SESSION} launch`), t, launching);
   let claimedAtExit = null;
-  await shutdownServer('SIGTERM', {
+  const shutdown = shutdownServer('SIGTERM', {
     exit: () => { claimedAtExit = existsSync(ownerFile); },
   });
+  await control('create-late-released', '');
+  await shutdown;
   await launching;
 
   assert.equal(claimedAtExit, true, 'the server exited before the brand-new instance was claimed');
@@ -2627,14 +2602,17 @@ test('a launch record still being written never holds back the creation claim a 
     setLaunchRecordWriter();
   });
   await control('create-late', '1');
+  heldLauncher(t);
   await resolveTarget();
 
   const launching = launch(t);
   await until(async () => writing && (await launcherCalls()).includes(`instance ${SESSION} launch`), t, launching);
   let claimedAtExit = null;
-  await shutdownServer('SIGTERM', {
+  const shutdown = shutdownServer('SIGTERM', {
     exit: () => { claimedAtExit = existsSync(ownerFile); },
   });
+  await control('create-late-released', '');
+  await shutdown;
   release();
   await launching;
 
@@ -2675,13 +2653,18 @@ for (const [launcher, running] of [['4343 777', true], ['4343 778', false]]) {
   });
 }
 
-// A launcher's stat is the real one, read while the held launch keeps it alive
+// A launcher's stat is the real one, and its launch is held until the server has read it
 async function launcherIdentities(t) {
+  await control('held-by-pid', '');
   const launchers = [];
+  const children = [];
   const stats = new Map();
   setCommandSpawner((command, args, options) => {
     const child = spawn(command, args, options);
-    if (args.includes('launch')) launchers.push(child.pid);
+    if (args.includes('launch')) {
+      launchers.push(child.pid);
+      children.push(child);
+    }
     return child;
   });
   setProcReader({
@@ -2689,10 +2672,16 @@ async function launcherIdentities(t) {
     async stat(pid) {
       const text = await fs.readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null);
       if (text !== null) stats.set(Number(pid), text);
+      if (launchers.includes(Number(pid))) await control(`released-${pid}`, '');
       return text;
     },
   });
-  t.after(() => setCommandSpawner());
+  t.after(async () => {
+    setCommandSpawner();
+    for (const pid of launchers) await control(`released-${pid}`, '');
+    await until(() => children.every((child) => child.exitCode !== null || child.signalCode !== null), 20000);
+    for (const pid of launchers) await clearControl(`released-${pid}`);
+  });
   return {
     launchers,
     identity(pid) {
@@ -2710,7 +2699,6 @@ async function assertRecordedLauncher(seen, pid) {
 }
 
 test('an instance launch records its launcher\'s pid and start time', { timeout: 30000, skip: !isLinux }, async (t) => {
-  await control('held-launch', '0.5');
   const seen = await launcherIdentities(t);
   await resolveTarget();
 
@@ -2722,7 +2710,6 @@ test('an instance launch records its launcher\'s pid and start time', { timeout:
 });
 
 test('a cap relaunch replaces the recorded launcher with the new launcher\'s identity', { timeout: 30000, skip: !isLinux }, async (t) => {
-  await control('held-launch', '0.3');
   await control('cap-refusals', '1');
   const seen = await launcherIdentities(t);
   await resolveTarget();
@@ -2739,7 +2726,7 @@ test('a cap relaunch replaces the recorded launcher with the new launcher\'s ide
 
 test('stop_game while this server\'s launch command still runs asks the launcher, though the instance directory is not there yet', { timeout: 30000, skip: !isLinux }, async (t) => {
   await control('create-late', '1');
-  t.after(() => until(async () => (await fs.readFile(path.join(instanceDir, 'launch.log'), 'utf8').catch(() => '')).includes('launch: ready')));
+  heldLauncher(t);
   await resolveTarget();
 
   const launching = launch(t);

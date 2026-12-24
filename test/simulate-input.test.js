@@ -463,13 +463,13 @@ test('a plan that ends by itself sends no cancel', { timeout: 10000 }, async (t)
 });
 
 test('a plan the game starts late, as behind a scene load, keeps its whole budget from its start', { timeout: 10000 }, async (t) => {
-  let sentAt = null;
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const stub = await startStubServer((request, socket) => {
-    sentAt ??= Date.now();
-    const since = Date.now() - sentAt;
-    reply(socket, request.id, since >= 800
+    t.mock.timers.tick(200);
+    const since = Date.now();
+    reply(socket, request.id, since >= 1400
       ? { success: true, action: 'fire', player: 0, framesRead: 2 }
-      : { pending: true, started: since >= 600, planId: 14, remainingMs: 100 });
+      : { pending: true, started: since >= 1000, planId: 14, remainingMs: 100 });
   });
   const client = connectedClient(stub.port);
   t.after(async () => { client.disconnect(); await stub.close(); });

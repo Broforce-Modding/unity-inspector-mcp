@@ -343,8 +343,7 @@ test("the reaper of a check run's server stops its instance and leaves its direc
 
 test('a request to a game server whose wrapper has exited is answered null', { timeout: TIMEOUT_MS, skip: !isLinux }, async (t) => {
   const { server } = await endedServer(t);
-  const pending = new Promise((resolve) => { setTimeout(() => resolve('pending'), 1000); });
-  assert.equal(await Promise.race([server.request('tools/call', { name: 'ping', arguments: {} }).answered, pending]), null);
+  assert.equal(await server.request('tools/call', { name: 'ping', arguments: {} }).answered, null);
 });
 
 async function startServe(t) {

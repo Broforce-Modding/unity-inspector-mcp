@@ -1317,7 +1317,7 @@ test('a launch command that exits cleanly after the plain budget, with no game, 
   assert.ok(secondsIn(payload.message, POLLED_FOR) < CEILING_MS / 1000, `${payload.message}: the wait ran to the ceiling`);
 });
 
-test('a poll on a launch command that exits cleanly after the plain budget gives the game the plain budget from its exit', { timeout: 15000, skip: !isLinux }, async (t) => {
+test('a poll on a launch command that exits cleanly after the plain budget gives the game the plain budget from its exit', { timeout: 60000, skip: !isLinux }, async (t) => {
   noGame();
   t.after(clearStubs);
   const held = await heldLauncher(t, 'poll-late-exit-launcher');
@@ -1325,18 +1325,16 @@ test('a poll on a launch command that exits cleanly after the plain budget gives
   const watcher = launcherExitWatcher(child);
   const budgetMs = 1000;
   const ceilingMs = 10000;
-  // The wait starts before its first check, so a check a budget after that one is past the plain budget
-  let firstCheckAt = null;
-  let releasedAt = null;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const startedAt = Date.now();
   let lastPendingAt = null;
   const isPending = async () => {
-    const at = Date.now();
-    firstCheckAt ??= at;
+    t.mock.timers.tick(200);
     const pending = await launchPending(watcher, userGame());
-    if (pending) lastPendingAt = at;
-    if (pending && releasedAt === null && at - firstCheckAt >= budgetMs) {
-      releasedAt = at;
+    if (pending) lastPendingAt = Date.now();
+    if (pending && lastPendingAt - startedAt > budgetMs) {
       await held.release();
+      await until(() => watcher.exited !== null, t);
     }
     return pending;
   };
@@ -1344,11 +1342,8 @@ test('a poll on a launch command that exits cleanly after the plain budget gives
   const poll = await pollUntilResponsive(budgetMs, 250, watcher, { pendingLaunch: { isPending, ceilingMs } });
 
   assert.equal(poll.state, 'no-process', poll.message);
-  assert.ok(releasedAt !== null, `${poll.message}: no check saw the command running past the plain budget`);
   assert.ok(watcher.exited !== null, `${poll.message}: the command was still running`);
-  // The last check that saw the command running sets the deadline, and the reported seconds are rounded to a tenth
-  assert.ok(poll.elapsed * 1000 >= lastPendingAt - firstCheckAt + budgetMs - 50, `${poll.message}: the last check that saw the command running came ${lastPendingAt - firstCheckAt}ms after the first`);
-  assert.ok(poll.elapsed < ceilingMs / 1000, `${poll.message}: the wait ran to the ceiling`);
+  assert.equal(poll.elapsed, (lastPendingAt - startedAt + budgetMs) / 1000, poll.message);
 });
 
 test('a launch command that fails after the plain budget ends the wait at once as launcher-failed', { timeout: 90000, skip: !isLinux }, async (t) => {
@@ -1384,20 +1379,21 @@ test('a launch command that fails after the plain budget ends the wait at once a
   assert.ok(answeredByExit, 'the wait ended only at the poll\'s next wake, not at the command\'s failing exit');
 });
 
-test('a launch whose game came up and died while its command keeps running is not pending again', { timeout: 15000, skip: !isLinux }, async (t) => {
+test('a launch whose game came up and died while its command keeps running is not pending again', { timeout: 60000, skip: !isLinux }, async (t) => {
   const table = fakeProcReader({ 802: { ...FAKE_GAME, cwd: '/home/x/.local/share/broforce-linux', startTicks: 300 } });
   let up = false;
   setProcReader({ ...table, pids: async () => (up ? table.pids() : []) });
-  const child = spawn('sh', ['-c', 'sleep 10'], { stdio: 'ignore' });
+  const child = spawn('sleep', ['600'], { stdio: 'ignore' });
   t.after(() => {
     child.kill();
     clearStubs();
   });
   const watcher = launcherExitWatcher(child);
-  const ceilingMs = 4000;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   // The game is up for the second check alone
   let checks = 0;
   const isPending = async () => {
+    t.mock.timers.tick(200);
     up = ++checks === 2;
     try {
       return await launchPending(watcher, userGame());
@@ -1406,12 +1402,12 @@ test('a launch whose game came up and died while its command keeps running is no
     }
   };
 
-  const poll = await pollUntilResponsive(1000, 250, watcher, { pendingLaunch: { isPending, ceilingMs } });
+  const poll = await pollUntilResponsive(1000, 250, watcher, { pendingLaunch: { isPending, ceilingMs: 4000 } });
 
   assert.equal(poll.success, false, poll.message);
   assert.equal(watcher.gameSeen, true, 'the game was never seen');
   assert.equal(watcher.exited, null, 'the command was still running');
-  assert.ok(poll.elapsed >= 1 && poll.elapsed < ceilingMs / 1000, `${poll.message}: the wait ran toward the ceiling`);
+  assert.equal(poll.elapsed, 1.2, `${poll.message}: the wait did not end a budget after the first check`);
 });
 
 test('a launch canceled while its command is still running with no game stops waiting at once', { timeout: 15000, skip: !isLinux }, async (t) => {
@@ -1545,22 +1541,19 @@ test('a vanilla launch whose command is still running with no game keeps waiting
   assert.ok(waited <= elapsed + 0.1, `reported ${waited}s of a ${elapsed}s wait`);
 });
 
-test('a vanilla launch whose command is still running with no game at the ceiling says how long it ran', { timeout: 15000, skip: !isLinux }, async (t) => {
+test('a vanilla launch whose command is still running with no game at the ceiling says how long it ran', { timeout: 60000, skip: !isLinux }, async (t) => {
   const held = await heldLauncher(t, 'stuck-vanilla-launcher');
   process.env.BROFORCE_LAUNCH_CMD = held.command;
-  noGame();
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  setProcReader({ ...fakeProcReader({}), pids: async () => { t.mock.timers.tick(100); return []; } });
   shortLaunchWaits(t, { vanillaExitWaitMs: 200, launchCommandMs: 1500, startConfirmMs: 600 });
   t.after(clearStubs);
 
-  const started = Date.now();
   const payload = JSON.parse(textOf(await launchInTest(t, { vanilla: true })));
-  const elapsed = (Date.now() - started) / 1000;
 
   assert.equal(payload.success, false, payload.message);
   assert.equal(payload.state, 'no-process', payload.message);
-  const waited = secondsIn(payload.message, /still running after ([\d.]+)s and was left to finish/);
-  assert.ok(waited >= 1.4 && waited < 2.2, payload.message);
-  assert.ok(waited <= elapsed + 0.1, `reported ${waited}s of a ${elapsed}s wait`);
+  assert.match(payload.message, /still running after 1\.5s and was left to finish/);
 });
 
 test('a poll with no game process ends no-process', { timeout: 30000, skip: !isLinux }, async (t) => {

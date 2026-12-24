@@ -1041,7 +1041,11 @@ test('a held run whose step\'s command timed out and whose lockstep had ended by
   answer = (request, socket) => (request.method === 'list_campaigns' ? undefined : held(request, socket));
   answer.ownsSlices = true;
   const quick = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
-  quick.silenceWindowMs = 300;
+  const send = quick.sendCommand.bind(quick);
+  quick.sendCommand = (method, ...rest) => {
+    quick.silenceWindowMs = method === 'list_campaigns' ? 300 : NO_PROGRESS_MS;
+    return send(method, ...rest);
+  };
   t.after(() => quick.disconnect());
 
   const run = await runTestScript(await writeScript(t, { hold: true, steps: [{ command: 'list_campaigns' }] }), quick, { isRunning: async () => true });
@@ -1099,7 +1103,11 @@ test('a run whose game stops answering ends where it stalled, once no ping is an
       reply(socket, request.id, { success: true, frame: 1 });
     };
     const quick = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
-    if (silent) quick.silenceWindowMs = 300;
+    const send = quick.sendCommand.bind(quick);
+    quick.sendCommand = (method, ...rest) => {
+      if (silent && method === stalled) quick.silenceWindowMs = 300;
+      return send(method, ...rest);
+    };
     t.after(() => quick.disconnect());
     let refreshes = 0;
     startRecording();

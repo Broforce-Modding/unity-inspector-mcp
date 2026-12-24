@@ -1174,6 +1174,7 @@ test('a spawn hook\'s install progress is read at LevelSeed\'s own hash, whateve
 const level10 = { level: { campaignIndex: 1, levelIndex: 0 }, settleMs: 1000 };
 
 test('a level sweep runs its setup under lockstep, seeds the level load, and lets the game run once the capture script holds it', { timeout: 20000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { client, sent, fake } = await heldGame(t);
   const timeouts = [];
   const send = client.sendCommand.bind(client);
@@ -1363,7 +1364,8 @@ test('a server stopped mid-sweep takes the level seeding out and ends lockstep b
   }
 });
 
-test('a cutscene under lockstep is pressed again once its frames have outlasted the press, whatever the real time', { timeout: 20000 }, async (t) => {
+test('a cutscene under lockstep is pressed again once its frames have outlasted the press, whatever the real time', { timeout: sweepCeiling({}) }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   let presses = 0;
   const { client, stub } = await heldGame(t, {
     at: () => slotState(RAMBRO_OBJECT, { pauseState: presses < 2 ? 'CutscenePause' : 'UnPaused' }),
@@ -1850,6 +1852,7 @@ test('runCapture loads the level and waits for its player before swapping the br
 });
 
 test('runCapture settles between the level being ready and the bro swap', { timeout: 20000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -4529,6 +4532,7 @@ test('capture_animations refuses a states entry that is blank or not a string', 
 });
 
 test('capture_animations loads the level, waits for its player and settles before the sweep', { timeout: 30000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const outDir = path.join(await tempDir(t), 'out');
   const { seen, methods, held } = await finishingStub(t, outDir);
 
@@ -5266,6 +5270,7 @@ test('runCapture waits out a pause before it sweeps, and refuses a bro that neve
 });
 
 test('a sweep presses start past a cutscene pause and sweeps, and still refuses a menu pause with nothing pressed', { timeout: sweepCeiling({}, 2) }, async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = await tempDir(t);
   const statesPath = path.join(dir, 'input-states.json');
   const outDir = path.join(dir, 'out');
@@ -5275,7 +5280,10 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
   const seen = [];
   const stub = await startGameStub((request, socket) => {
     seen.push(request.method);
-    if (request.method === 'game_state') return reply(socket, request.id, slotState(RAMBRO_OBJECT, { pauseState: pause }));
+    if (request.method === 'game_state') {
+      t.mock.timers.tick(5);
+      return reply(socket, request.id, slotState(RAMBRO_OBJECT, { pauseState: pause }));
+    }
     if (request.method === 'simulate_input') {
       seen.push(request.params);
       if (pause === 'CutscenePause') pause = 'UnPaused';
@@ -5310,12 +5318,14 @@ test('a sweep presses start past a cutscene pause and sweeps, and still refuses 
 });
 
 async function cutsceneStub(t, outDir) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const game = { pauseOn: null, paused: false, swapped: false, swappedWhilePaused: false, seen: [], named: false };
   const hold = (request) => { if (request.params?.action === 'advance') game.seen.push(`advance ${request.params.frames}`); };
   const stub = await startGameStub((request, socket) => {
     game.seen.push(request.method);
     if (request.method === game.pauseOn) game.paused = true;
     if (request.method === 'game_state') {
+      t.mock.timers.tick(5);
       const pauseState = game.paused ? 'CutscenePause' : 'UnPaused';
       return reply(socket, request.id, slotState(game.swapped ? RAMBRO_OBJECT : AMERIBRO_OBJECT, { pauseState, isAlive: !(game.paused && game.named) }));
     }
