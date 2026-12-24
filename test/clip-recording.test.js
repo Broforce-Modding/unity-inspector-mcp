@@ -14,7 +14,7 @@ import { quickAdvances } from './support/advances.js';
 import { cancelAtEnd, until } from './support/until.js';
 
 const { handleToolCall, buildToolList, shutdownServer } = await import('../index.js');
-const { runTestScript } = await import('../lib/script-library.js');
+const { STEP_SCRIPT_PREFIX, runTestScript } = await import('../lib/script-library.js');
 const {
   DONE_LAG_FRAMES, FFMPEG_ENV, MAX_RAW_BYTES, RECORDER_FILES, RECORDER_LEAD_FRAMES, RECORD_CLIP_DIR, RECORDER_PATH, clipTiming, encodeArgs, ffmpegProgram, planFrames, prepareClip, recordSettings, recorderSource, sidecarStats,
 } = await import('../lib/clip-recording.js');
@@ -841,7 +841,7 @@ test('a clip run against a mod without lockstep fails before any step, saying th
   assert.deepEqual(owned.steps(), ['begin'], 'a game another connection holds is not listed, so no other session\'s script is named');
 });
 
-test('a clip run refuses a loaded script it does not load, once lockstep holds the game, and ends lockstep, but not a leftover recorder or a script its own steps load', async (t) => {
+test('a clip run refuses a loaded script it does not load, once lockstep holds the game, and ends lockstep, but not a leftover recorder, a script its own steps load or one a conditioned step left loaded', async (t) => {
   const dir = await tempDir(t);
   const helper = path.join(dir, 'helper-script.cs');
   await fs.writeFile(helper, 'public static class HelperScript { public static void Main() { } }\n');
@@ -852,10 +852,10 @@ test('a clip run refuses a loaded script it does not load, once lockstep holds t
     { command: 'execute_script', params: { source: 'public static class Compiled { }', name: 'compiled-only', compileOnly: true } },
     markedStep(),
   ];
-  const own = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'inline-helper'] });
+  const own = await clipGame(t, { loaded: ['record-clip-999-deadbeef', `${STEP_SCRIPT_PREFIX}Plan`, 'helper-script', 'inline-helper'] });
   const ran = await recordRun(t, own, { steps });
   assert.equal(ran.run.error, undefined, JSON.stringify(ran.run));
-  assert.deepEqual(own.steps(), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping', 'clock off', 'order off', 'end'], 'scripts its own steps load and a dead server\'s recorder pass');
+  assert.deepEqual(own.steps(), ['begin', 'list_active_scripts', 'order on', 'clock on', 'ping', 'clock off', 'order off', 'end'], 'scripts its own steps load, a conditioned step\'s and a dead server\'s recorder pass');
 
   const other = await clipGame(t, { loaded: ['record-clip-999-deadbeef', 'helper-script', 'watch-field', 'compiled-only'] });
   const refused = await recordRun(t, other, { steps });

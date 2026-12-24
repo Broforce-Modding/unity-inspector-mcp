@@ -588,6 +588,51 @@ test('a run naming LevelSeed holds the run-start state before its first step; a 
   assert.deepEqual(requests.map(seedLine), ['ping', 'list_campaigns']);
 });
 
+test('conditioned plans and waitFor steps send one script per kind and include set, its name and source the same every time, and unload it only after a step that did not end', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const grounded = { of: 'bro', path: 'IsOnGround', op: '==', value: true };
+  const hurt = { of: 'bro', path: 'health', op: '<=', value: 1 };
+  const jumped = { event: 'TestVanDammeAnim.Jump' };
+  const plan = (...conds) => ({ command: 'simulate_input', params: { sequence: conds.map((cond, at) => ({ action: ['jump', 'fire', 'left'][at], duration: 200, cond })) } });
+  const wait = (cond) => ({ waitFor: { cond, within: 5 } });
+  const steps = [plan(grounded), wait(grounded), plan(jumped, hurt), wait(jumped), plan(hurt, 'ready'), wait([hurt, 'rest']), plan(grounded, hurt, jumped), wait({ event: 'Mook.Death' }), plan('ready')];
+  let holds = true;
+  answer = (request, socket) => {
+    const { method, params } = request;
+    if (method === 'inspect_component') {
+      const value = { State: '{"done":true,"frame":1,"result":{"success":true}}', Verdict: JSON.stringify({ holds, frame: 1, values: {} }) }[params.memberPath];
+      return reply(socket, request.id, { success: true, instanceId: 7, value });
+    }
+    if (method === 'execute_code' && params.code.includes('ReadPath.RootType(root[0]')) {
+      const count = params.code.match(/string\[\] methods = new string\[\] \{ (.*) \};/)[1].split(', ').length + (params.code.includes('bool issues = true') ? 1 : 0);
+      return reply(socket, request.id, { success: true, resultSet: true, result: JSON.stringify(Array(count).fill(null)) });
+    }
+    reply(socket, request.id, { success: true, frame: 1 });
+  };
+  startRecording();
+  const run = await runTestScript(await writeScript(t, { hold: true, steps }), client, { isRunning: async () => true });
+  assert.equal(run.passed, true, JSON.stringify(run.error ?? run.results));
+
+  const sources = new Map();
+  const names = sent('execute_script').map(({ params: { name, source } }) => {
+    sources.set(name, (sources.get(name) ?? new Set()).add(source));
+    return name;
+  });
+  assert.equal(names.length, steps.length);
+  const [planned, waited, plannedEvent, waitedEvent] = names;
+  assert.deepEqual(names, [planned, waited, plannedEvent, waitedEvent, planned, waited, plannedEvent, waitedEvent, planned]);
+  assert.deepEqual([...sources.values()].map((each) => each.size), [1, 1, 1, 1], 'each name always carries the same source');
+  assert.equal(new Set([...sources.values()].map(([source]) => source.match(/^public class (\w+)/)[1])).size, 4, 'no two scripts declare the same top-level type');
+  assert.equal(sent('unload_script').length, 0);
+
+  holds = false;
+  startRecording();
+  const unmet = await runTestScript(await writeScript(t, { hold: true, steps: [wait(grounded)] }), client, { isRunning: async () => true });
+  assert.match(unmet.results[0].error, /still false after 5 frames/);
+  assert.deepEqual(sent('unload_script').map(({ params }) => params), [{ name: waited }]);
+});
+
 test('a client declares each include once per game: a later run\'s pre-run check, level seed hold, include step and reads check its source hash, a miss declares it at once, and a new connection starts with no record', async (t) => {
   const fresh = new UnityInspectorClient({ host: '127.0.0.1', port: stub.port });
   t.after(() => fresh.disconnect());

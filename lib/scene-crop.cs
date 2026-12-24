@@ -92,6 +92,8 @@
         Camera view = ViewCamera();
         if (view == null) return 0;
 
+        Quaternion own = view.transform.localRotation;
+        view.transform.eulerAngles = new Vector3(view.transform.eulerAngles.x, view.transform.eulerAngles.y, 0f);
         float depth = view.WorldToViewportPoint(center).z;
         Vector3 low = view.ViewportToWorldPoint(new Vector3(0f, 0f, depth));
         Vector3 high = view.ViewportToWorldPoint(new Vector3(1f, 1f, depth));
@@ -113,7 +115,9 @@
         crop.m13 = (1f - a.y - b.y) / (b.y - a.y);
 
         texture = SizedTexture(texture, spanX, spanY);
-        return Draw(crop, hidden);
+        int drawn = Draw(crop, hidden);
+        view.transform.localRotation = own;
+        return drawn;
     }
 
     public int RenderScreen(List<Renderer> hidden)

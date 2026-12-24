@@ -1,6 +1,6 @@
 ---
 paths:
-  - "game.js"
+  - "/game.js"
   - "lib/game-server.js"
 ---
 

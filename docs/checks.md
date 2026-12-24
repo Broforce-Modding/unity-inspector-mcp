@@ -47,7 +47,7 @@ A check is a file of plays, each a test script, that `node game.js check` runs u
   - `setup`: lines of text describing the play, copied into the run file.
   - `readsEarlierPlays`: `true` for a play that reads what the plays before it in the file left in the game. It keeps its place in the file's order, and no refresh or unpatch restart comes between it and the plays before it. It goes on no play with `start`, nor on the first play of a chain.
   - `start`: how the play's game starts, for a check about startup, loading or quitting:
-    - `new`: on a newly made instance, with the saves and settings the configured launcher gives one. An instance that has already launched a game is removed and made again first, and the launcher can make the new one on another machine: a pair of takes from two machines is `incomparable`, which fails the check.
+    - `new`: on a newly made instance, with the saves and settings the configured launcher gives one. An instance that has already launched a game is removed and made again first, and the launcher can make the new one on another machine: a pair of takes from two machines that expects `differ` is `incomparable`, which fails the check.
     - `quit`: the game of the play before it in the file is stopped and started again on the same instance and builds, keeping what it wrote, on quitting included. A game that had to be killed saves nothing on quitting. It is refused on a check's first play and on a side the play before it doesn't run on.
     - `kill`: as `quit`, but the game ends itself at once with no quit handling, so only what the game had already written is kept. The play is not complete unless the launcher's archive says the game ended by itself (`how: "exit"`), and its signature says how the game ended instead. The killed game's Unity Mod Manager log can lack its last lines, which its player log has, and its output log can stop in the middle of a line.
 
@@ -165,7 +165,7 @@ A check pins a mod setting with a folder role whose `into` is `Config/<Id>`, `<I
 
 ## Comparisons and the run file
 
-A run compares, for every play that runs on `base`, each other side's first take against `base`'s first take. It also compares two plays on one side that a `compare` entry names, and each repeat take against its side's first take. A pair is read output by output, outputs matched by name: per-frame rows and event rows, stills and screenshots, clips, the values of the report and of saved steps, and files only one side wrote. A pair whose take is not complete, whose takes ran on different hosts, or whose takes were both held at different frame rates is `incomparable`. Each report's `a` and `b` carry their take's `frameRate`.
+A run compares, for every play that runs on `base`, each other side's first take against `base`'s first take. It also compares two plays on one side that a `compare` entry names, and each repeat take against its side's first take. A pair is read output by output, outputs matched by name: per-frame rows and event rows, stills and screenshots, clips, the values of the report and of saved steps, and files only one side wrote. A pair whose take is not complete, or whose takes were both held at different frame rates, is `incomparable`, and so is a pair expecting `differ` whose takes ran on different hosts, since two graphics cards can draw one frame differently. Each report's `a` and `b` carry their take's `frameRate`.
 
 `compare` is a list at the top of the check file:
 

@@ -109,6 +109,7 @@ public static class ScenarioBroLock
 
         FieldInfo pathField = unlockManager.GetField("saveFilePath", Any);
         savePath = pathField == null ? null : pathField.GetValue(null) as string;
+        RocketLib.Utils.FileWriter.WaitForWrites();
         hashAtLock = HashFile(savePath);
 
         Patch(harmony, unlockManager, "SaveProgressData", "SkipSave");
@@ -170,6 +171,7 @@ public static class ScenarioBroLock
         bool heroBack = heroIndex < 0 || heroes.Contains(hero);
         checks.Add(Check("restored", unlocked == wasUnlocked && listed == (nameIndex >= 0) && heroBack,
             "IsBroUnlocked " + unlocked + " (was " + wasUnlocked + "), in unlocked names " + listed + ", stored hero back " + heroBack));
+        RocketLib.Utils.FileWriter.WaitForWrites();
         string hashNow = HashFile(savePath);
         checks.Add(Check("saveFileUnchanged", hashNow == hashAtLock,
             (savePath == null ? "no save path found" : savePath) + ": " + (hashNow == hashAtLock ? "unchanged" : "changed while locked")
@@ -216,8 +218,7 @@ public static class ScenarioBroLock
     {
         MethodInfo m = AccessTools.DeclaredMethod(type, method);
         if (m == null) throw new InvalidOperationException(type.Name + "." + method + " not found");
-        // A bool parameter is BroMakerLib's synchronous flag, so the save lands before the hash is read
-        m.Invoke(null, m.GetParameters().Select(p => p.ParameterType == typeof(bool) ? (object)true : p.IsOptional ? p.DefaultValue : null).ToArray());
+        m.Invoke(null, m.GetParameters().Select(p => p.DefaultValue).ToArray());
     }
 
     private static void Patch(Harmony harmony, Type type, string method, string prefix)

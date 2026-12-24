@@ -1,6 +1,6 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/unity-client.js"
   - "test/simulate-input.test.js"
   - "test/tool-handler.test.js"

@@ -66,7 +66,8 @@ paths:
 - Keep `Condition.Evaluate()` reading each part at most once per `Time.frameCount`: a second call in a frame returns the first call's verdict and `Values`.
 - An event leaf whose `on` reads null at `Begin()` arms nothing and never holds: never call `EventHook.Watch` with a null instance for it.
 - A named condition is a `Conditions.Named` entry and a `NAMED_CONDITIONS` name in `lib/conditions.js`: add both together.
-- A script a step loads for itself, a watcher or a plan runner, has a script name and top-level type unique per step, and is unloaded on every path, a failed unload added to the step's outcome, never hiding it.
+- A script a step loads for itself, a watcher or a plan runner, has one name under `STEP_SCRIPT_PREFIX`, one top-level type and one source per include set, everything that varies between steps in its `args`, and its includes keep nothing of a step in a static.
+- Leave such a script loaded once its wait held or its plan ended: an unload makes the next step compile its classes again, which the game never frees. Unload it on every other path, a failed unload added to the step's outcome, never hiding it.
 - A leaf's right side read takes the literal's place: resolve it at arm and read it in the same `Evaluate()` as the left.
 - A `float` left read compares with the literal or right side narrowed to float.
 - `ready` reads the private `Unit.Invulnerable`, never the `invulnerable` property, and keeps its `health > 0`, `invulnerable` and `bubbleHidden` parts.

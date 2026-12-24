@@ -69,7 +69,7 @@
 
 `SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box at one pixel per world unit: never resample a screen-sized readback.
 
-- Put back each game camera's target and projection in the same main-thread action.
+- Restore cameras' target, projection and rotation in the same main-thread action.
 - Read part of a texture only through `ReadRegion()`.
 - **The opaque order**: rank each render's opaque-queue renderers through `OpaqueOrder` and put their orders back before the readback.
 

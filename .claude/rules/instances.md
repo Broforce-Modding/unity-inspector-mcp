@@ -1,6 +1,6 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/instance.js"
   - "lib/session-stores.js"
   - "lib/game-process.js"

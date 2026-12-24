@@ -1,8 +1,8 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/tool-definitions.js"
-  - "scripts/**"
+  - "/scripts/**"
   - "test/tool*"
 ---
 

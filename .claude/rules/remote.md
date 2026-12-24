@@ -1,6 +1,6 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/unity-client.js"
   - "lib/remote-files.js"
   - "lib/game-process.js"

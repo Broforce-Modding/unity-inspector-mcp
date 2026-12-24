@@ -1,6 +1,6 @@
 ---
 paths:
-  - "test/**"
+  - "/test/**"
 ---
 
 # Test suite

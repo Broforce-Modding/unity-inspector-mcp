@@ -816,3 +816,20 @@ setInterval(() => {}, 1000);
   assert.doesNotMatch(logged, /at r2 failed/);
   assert.deepEqual([summary.status, summary.exit, summary.parts.run.reason], ['canceled', 1, 'SIGTERM arrived'], logged);
 });
+
+test('a pair from two machines compares its values, and is incomparable only when it expects differ', { timeout: 60000 }, async (t) => {
+  const plays = ['same', 'free', 'moved'].map((id) => ({ id, start: 'new', steps: [{ command: 'ping', save: 'x' }] }));
+  answerRunTestScript((args) => {
+    const head = args.script.includes(`${path.sep}head${path.sep}`);
+    return { ...passed, results: [{ step: 1, command: 'ping', success: true, result: head && playOf(args) !== 'same' ? 6 : 5 }] };
+  });
+  let launches = 0;
+  answerTool('launch_game', ({ id }) => ({ success: true, runningInstances: [{ id, host: ++launches <= plays.length ? 'h1' : 'h2' }] }));
+  const compare = Object.entries({ same: 'match', free: 'either', moved: 'differ' }).map(([play, expected]) => ({ play, pair: ['head', 'base'], expected }));
+  const { out } = await runChecks(t, [{ check: 'c', plays, compare }]);
+
+  const { pairs } = JSON.parse(await fs.readFile(path.join(out, 'checks', 'c', 'compare.json'), 'utf8'));
+  assert.deepEqual(pairs.map(({ a, b, verdict, ok }) => [a.play, a.host, b.host, verdict, ok]), [
+    ['same', 'h1', 'h2', 'match', true], ['free', 'h1', 'h2', 'differs', true], ['moved', 'h1', 'h2', 'incomparable', false],
+  ]);
+});

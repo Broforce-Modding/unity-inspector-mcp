@@ -18,3 +18,4 @@ paths:
 - Recognize a saved engine id, absolute frame or unjudged value only by its producer (`lib/compare/producers.js`, each `PRODUCED_FIELDS` entry backed by the code writing that field), never by its value or name.
 - `CALLER_RE` in `expect.js` accepts every name `ReadPath.CallerFrame` writes: a change to either changes the other, the refusal's wording and `docs/checks.md` with it.
 - `expectProblems()` refuses an item mixing frame units (`frameUnit()`): a new frame read gets its unit there, and the refusal's wording changes with `docs/checks.md`.
+- Rows, events and values don't depend on the machine a take ran on: let the host refuse only a `differ` pair.

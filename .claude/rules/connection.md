@@ -1,6 +1,6 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/unity-client.js"
   - "test/support/stub-server.js"
   - "test/placed-instance.test.js"

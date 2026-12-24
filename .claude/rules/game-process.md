@@ -1,6 +1,6 @@
 ---
 paths:
-  - "index.js"
+  - "/index.js"
   - "lib/game-process.js"
   - "lib/unity-client.js"
   - "lib/stderr-drain.js"

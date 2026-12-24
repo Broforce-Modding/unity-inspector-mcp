@@ -1,6 +1,6 @@
 ---
 paths:
-  - "wrapper.js"
+  - "/wrapper.js"
   - "lib/stale-code.js"
   - "lib/session-stores.js"
   - "test/support/wrapper-harness.js"
