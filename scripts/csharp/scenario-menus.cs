@@ -333,8 +333,9 @@ public class ScenarioMenusRunner : MonoBehaviour
 
     private void CloseUmm()
     {
+        bool foundOpen = !openedWindow;
         RestoreUi();
-        checks.Add(Check("ummClosed", ui != null && !ui.Opened, ui == null ? "no UI" : (ui.Opened ? "the window is still open" : "closed")));
+        checks.Add(Check("ummClosed", ui != null && (foundOpen || !ui.Opened), ui == null ? "no UI" : (!ui.Opened ? "closed" : (foundOpen ? "left open, as it was found" : "the window is still open"))));
     }
 
     private void RestoreUi()
