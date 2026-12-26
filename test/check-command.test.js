@@ -10,7 +10,7 @@ const { checkCommand } = await import('../lib/check/command.js');
 
 const PLAN = { sequence: [{ wait: 100 }] };
 
-async function validate(t, steps) {
+async function validate(t, steps, extra = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'check-command-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'a.check.json');
@@ -19,6 +19,7 @@ async function validate(t, steps) {
     description: 'a play with a record',
     plays: [{ id: 'p', steps }],
     compare: [{ play: 'p', pair: ['head', 'base'], expected: 'match' }],
+    ...extra,
   }));
   const out = path.join(dir, 'out');
   const written = [];
@@ -77,4 +78,26 @@ test('a play step\'s misspelled tool or argument is refused with the check file\
     assert.equal(lines.length, 2);
     for (const line of lines) assert.match(line, problem);
   }
+});
+
+test('a "notLoaded" naming no role or side of the check or a build with no DLL, or on a play that starts no game, is refused with the check file\'s other problems', async (t) => {
+  const steps = [{ command: 'ping' }];
+  const { code, lines } = await validate(t, steps, {
+    builds: { bro: { folder: '.', into: 'BroMaker_Storage/Bro' }, off: { mask: true, into: 'Mods/Off' }, pin: { folder: '.', into: 'Config/Pin' } },
+    notLoaded: ['bro', 'head.bro', 'bor', 'off', 'base.pin', 'haed.bro'],
+    plays: [
+      { id: 'p', steps, notLoaded: ['bro'] },
+      { id: 'q', steps, notLoaded: ['bor'] },
+      { id: 'r', steps, start: 'quit', notLoaded: [] },
+    ],
+  });
+  assert.equal(code, 2);
+  assert.deepEqual(lines, [
+    '$.notLoaded[2]: "bor" is no role of this check',
+    '$.notLoaded[3]: "off" is a mask or goes into Config/, and holds no DLL the game loads',
+    '$.notLoaded[4]: "pin" is a mask or goes into Config/, and holds no DLL the game loads',
+    '$.notLoaded[5]: "haed" is no side of this check (head, base)',
+    '$.plays[0].notLoaded: goes only on a play that starts its own game, one with "start" or the first of a chain',
+    '$.plays[1].notLoaded[0]: "bor" is no role of this check',
+  ]);
 });

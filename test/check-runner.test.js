@@ -2,6 +2,7 @@ import './support/session.js';
 import { answerRunTestScript, answerStartState, answerTool, serverStarts, toolCalls } from './support/fake-game-server.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'crypto';
 import diagnostics from 'diagnostics_channel';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
@@ -323,6 +324,13 @@ test('a DLL in a Config build entry\'s folder raises no identity problem against
   const folderHashes = { '/abs/pin': { 'fixture.dll': 'a'.repeat(64) } };
   const { mismatches } = judgeIdentity({ launch: 1, receipt, composition, folderHashes });
   assert.deepEqual(mismatches, []);
+});
+
+test('a build "notLoaded" names that is not loaded is right though Unity Mod Manager lists no mod for it or its manifests could not be read', () => {
+  const entries = [['Mods', 'mod'], ['BroMaker_Storage', 'bro']].map(([kind, role]) => ({ kind, name: 'X', source: 'build-set', role, record: null, masked: false,
+    dlls: [{ path: 'X.dll', sha256: 'a'.repeat(64), mvid: '00000000-0000-0000-0000-000000000001' }] }));
+  const { identity, reason, mismatches } = judgeIdentity({ launch: 1, receipt: { entries }, notLoaded: ['mod', 'bro'], manifests: { 'BroMaker_Storage/X': { error: 'not JSON' } }, loaded: { assemblies: [], modEntries: [] } });
+  assert.deepEqual({ identity, reason, mismatches }, { identity: 'ok', reason: null, mismatches: [] });
 });
 
 const callerOf = () => toolCalls.at(-1).id;
@@ -832,4 +840,73 @@ test('a pair from two machines compares its values, and is incomparable only whe
   assert.deepEqual(pairs.map(({ a, b, verdict, ok }) => [a.play, a.host, b.host, verdict, ok]), [
     ['same', 'h1', 'h2', 'match', true], ['free', 'h1', 'h2', 'differs', true], ['moved', 'h1', 'h2', 'incomparable', false],
   ]);
+});
+
+async function composeRefusedMod(t) {
+  const dir = await checkDir(t);
+  mkdirSync(path.join(dir, 'mod'));
+  writeFileSync(path.join(dir, 'mod', 'M.dll'), 'dll');
+  const dll = { path: 'M.dll', sha256: createHash('sha256').update('dll').digest('hex'), mvid: '00000000-0000-0000-0000-000000000001' };
+  const entry = { kind: 'Mods', name: 'M', source: 'build-set', path: null, buildId: null, builtAt: null, masked: false, role: 'mod', record: null, dlls: [dll] };
+  const allowed = new Set();
+  let seq = 0;
+  answerRunTestScript((args) => {
+    if (playOf(args).startsWith('allow')) allowed.add(callerOf());
+    if (playOf(args) === 'allow-fails') return failedWith({ error: 'the step failed' });
+    return playOf(args) === 'dirty' ? { ...passed, cleanup: [{ step: 1, command: 'ping', success: false, error: 'the cleanup failed' }] } : passed;
+  });
+  answerTool('launch_game', ({ id, dir: instanceDir }) => {
+    mkdirSync(instanceDir, { recursive: true });
+    writeFileSync(path.join(instanceDir, 'composed'), `${JSON.stringify({ composed: 0, stage: null, buildSet: null, launch: ++seq })}\n${JSON.stringify(entry)}\n`);
+    return { success: true, instance: { seq }, runningInstances: [{ id, host: os.hostname() }] };
+  });
+  answerTool('stop_game', ({ args, id }) => {
+    if (args.remove) allowed.delete(id);
+    return undefined;
+  });
+  answerTool('execute_code', ({ args, id }) => {
+    if (!args.code.includes('LoadedBuilds.Read()')) return undefined;
+    const assemblies = allowed.has(id) ? [{ kind: 'Mods', folder: 'M', path: 'M.dll', location: 'Mods/M/M.dll', via: 'direct', mvid: dll.mvid, sha256: dll.sha256, error: null }] : [];
+    return { success: true, result: `${digestLine(1, 'a')}\n${JSON.stringify({ assemblies, modEntries: [{ folder: 'M', id: 'M', path: 'Mods/M', assemblyName: 'M.dll', enabled: true }] })}` };
+  });
+  return { dir, builds: { mod: { folder: 'mod', into: 'Mods/M' } } };
+}
+const launchList = async (out) => (await launchesOf(out)).sort((a, b) => a.launch - b.launch).map((launch) => `${launch.composition} ${launch.reason} ${launch.identity}`);
+const allowChain = [{ id: 'allow', steps: ping }, { id: 'loads', steps: ping, start: 'quit', notLoaded: [] }];
+
+test('a chain whose first game does not load a build "notLoaded" names and whose quit start loads it plays through, a recovery after it keeps the quit start\'s list, and each side after it starts on a new instance', { timeout: 60000 }, async (t) => {
+  const { dir, builds } = await composeRefusedMod(t);
+  const { summary, out } = await runChecks(t, [
+    { check: 'a', sides: ['head'], builds, notLoaded: ['mod'], plays: [...allowChain, { id: 'dirty', steps: ping }, { id: 'last', steps: ping }] },
+    { check: 'b', builds, notLoaded: ['mod'], plays: [allowChain[0]] },
+  ], [], { dir });
+
+  assert.deepEqual(await launchList(out), ['a/head first ok', 'a/head quit ok', 'a/head recover ok', 'b/head new ok', 'b/base new ok']);
+  assert.deepEqual(summary.plays.map(({ play, status }) => [play, status]), ['allow', 'loads', 'dirty', 'last', 'allow', 'allow'].map((play) => [play, 'complete']));
+  const marks = await Promise.all([1, 2, 3].map(async (n) => JSON.parse(await fs.readFile(path.join(out, 'launches', String(n), 'identity.json'), 'utf8')).entries[0].notLoaded));
+  assert.deepEqual(marks, [true, undefined, undefined]);
+});
+
+test('a build "notLoaded" names on one side fails its launch there when it loads, and on the other side when it does not', { timeout: 60000 }, async (t) => {
+  const { dir, builds } = await composeRefusedMod(t);
+  const { summary, out } = await runChecks(t, [{ check: 'a', builds, notLoaded: ['head.mod'], plays: [allowChain[0], { id: 'loads', steps: ping, start: 'quit' }] }], [], { dir });
+
+  assert.deepEqual(await launchList(out), ['a/head first ok', 'a/head quit mismatch', 'a/base new mismatch']);
+  const { identity, mismatches } = JSON.parse(await fs.readFile(path.join(out, 'launches', '2', 'identity.json'), 'utf8'));
+  assert.deepEqual({ identity, mismatches }, { identity: 'mismatch', mismatches: [{ role: 'mod', file: 'Mods/M/M.dll', problem: 'the check names its build under "notLoaded", but it loaded' }] });
+  assert.deepEqual(summary.plays.map(({ play, status }) => [play, status]), [['allow', 'complete'], ['loads', 'not run'], ['allow', 'not run'], ['loads', 'not run']]);
+});
+
+test('checks on the same builds that give "notLoaded" share no game, though a chain stopped before the play with its own list, and a check giving none after one starts on a new instance', { timeout: 60000 }, async (t) => {
+  const { dir, builds } = await composeRefusedMod(t);
+  const p = { id: 'p', steps: ping };
+  const { summary, out } = await runChecks(t, [
+    { check: 'a', sides: ['head'], builds, notLoaded: ['mod'], plays: [{ id: 'allow-fails', steps: ping }, allowChain[1]] },
+    { check: 'b', sides: ['head'], builds, notLoaded: ['mod'], plays: [p] },
+    { check: 'd', sides: ['head'], builds, plays: [{ ...p, start: 'new', notLoaded: ['mod'] }] },
+    { check: 'c', sides: ['head'], builds, plays: [p] },
+  ], [], { dir });
+
+  assert.deepEqual(await launchList(out), ['a/head first ok', 'b/head new ok', 'd/head new ok', 'c/head new mismatch']);
+  assert.deepEqual(summary.plays.map(({ play, status }) => [play, status]), [['allow-fails', 'incomplete'], ['loads', 'not run'], ['p', 'complete'], ['p', 'complete'], ['p', 'not run']]);
 });
