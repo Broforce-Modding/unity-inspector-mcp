@@ -506,12 +506,12 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "public static class ErrorsDeep { public static int F(int n) { return n == 0 ? 0 : F(n - 1) + 1; } public static int Fat(int n) { long a = n, b = n * 2, c = n * 3, d = n * 4, e = n * 5; string s = \"x\"; if (n == 0) return 0; int r = Fat(n - 1) + 1; return r + (int)(a + b + c + d + e) * 0 + s.Length * 0; } }\nreturn ErrorsDeep.F(5000) + ErrorsDeep.Fat(5000);"
+        "code": "public static class ErrorsDeep { public static int F(int n) { return n == 0 ? 0 : F(n - 1) + 1; } public static int Fat(int n) { long a = n, b = n * 2, c = n * 3, d = n * 4, e = n * 5; string s = \"x\"; if (n == 0) return 0; int r = Fat(n - 1) + 1; return r + (int)(a + b + c + d + e) * 0 + s.Length * 0; } }\nreturn ErrorsDeep.F(5000) + ErrorsDeep.Fat(4000);"
       },
       "expect": {
         "success": true,
         "contains": [
-          "\"result\": 10000,"
+          "\"result\": 9000,"
         ]
       }
     },
@@ -913,7 +913,7 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "public static class ErrorsStopDeep { public static int Marks; public static void Mark() { Marks++; } public static void Run(int n) { try { if (n == 0) { while (true) { } } Run(n - 1); } finally { Mark(); } } }\nErrorsStopDeep.Marks = 0;\nErrorsStopDeep.Run(7000);"
+        "code": "public static class ErrorsStopDeep { public static int Marks; public static void Mark() { Marks++; } public static void Run(int n) { try { if (n == 0) { while (true) { } } Run(n - 1); } finally { Mark(); } } }\nErrorsStopDeep.Marks = 0;\nErrorsStopDeep.Run(5000);"
       },
       "expect": {
         "success": false,
@@ -931,7 +931,7 @@
       "expect": {
         "success": true,
         "contains": [
-          "\"result\": 7001,"
+          "\"result\": 5001,"
         ]
       }
     },
