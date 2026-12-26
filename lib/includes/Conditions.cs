@@ -74,15 +74,7 @@
                     // Watch with no instance counts every instance's calls
                     if (target == null || target is UnityEngine.Object && (UnityEngine.Object)target == null) continue;
                 }
-                object arm;
-                try
-                {
-                    arm = leaf.Watch(leaf.Method, target);
-                }
-                catch (ReadPath.ReadPathException ex)
-                {
-                    throw new ArgumentException(ex.Message);
-                }
+                object arm = leaf.Watch(leaf.Method, target);
                 leaf.FirstFrame = (Func<int>)Delegate.CreateDelegate(typeof(Func<int>), arm, arm.GetType().GetProperty("FirstFrame").GetGetMethod());
                 leaf.Release = (Action)Delegate.CreateDelegate(typeof(Action), arm, "Release");
             }
@@ -172,7 +164,18 @@
         {
             get
             {
-                if (evaluated != Time.frameCount) Evaluate();
+                if (evaluated != Time.frameCount)
+                {
+                    try
+                    {
+                        Evaluate();
+                    }
+                    catch (Exception ex)
+                    {
+                        // inspect_component's reply for a getter that threw keeps the exception's type and message alone
+                        throw new Exception(ex.ToString());
+                    }
+                }
                 return verdict;
             }
         }
@@ -215,19 +218,19 @@
         if (given.Type == Newtonsoft.Json.Linq.JTokenType.Array)
         {
             Newtonsoft.Json.Linq.JArray list = (Newtonsoft.Json.Linq.JArray)given;
-            if (list.Count == 0) throw new ArgumentException("a condition list must hold at least one name or leaf");
+            if (list.Count == 0) throw new ReadPath.ReadPathException("a condition list must hold at least one name or leaf");
             for (int i = 0; i < list.Count; i++)
             {
                 Newtonsoft.Json.Linq.JToken element = list[i];
                 string where = "element " + (i + 1);
                 if (element.Type == Newtonsoft.Json.Linq.JTokenType.String) AddNamed(condition, (string)element, (string)element + ".");
-                else if (element.Type != Newtonsoft.Json.Linq.JTokenType.Object) throw new ArgumentException("a condition list's " + where + " must be a name or a leaf");
-                else if (((Newtonsoft.Json.Linq.JObject)element)["event"] != null) throw new ArgumentException("a condition list's " + where + " is an event condition, which a list cannot hold");
+                else if (element.Type != Newtonsoft.Json.Linq.JTokenType.Object) throw new ReadPath.ReadPathException("a condition list's " + where + " must be a name or a leaf");
+                else if (((Newtonsoft.Json.Linq.JObject)element)["event"] != null) throw new ReadPath.ReadPathException("a condition list's " + where + " is an event condition, which a list cannot hold");
                 else AddLeaf(condition, (Newtonsoft.Json.Linq.JObject)element, (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
         }
         else if (given.Type == Newtonsoft.Json.Linq.JTokenType.String) AddNamed(condition, (string)given, "");
-        else if (given.Type != Newtonsoft.Json.Linq.JTokenType.Object) throw new ArgumentException("a condition must be a name, a leaf, an event or a list");
+        else if (given.Type != Newtonsoft.Json.Linq.JTokenType.Object) throw new ReadPath.ReadPathException("a condition must be a name, a leaf, an event or a list");
         else if (((Newtonsoft.Json.Linq.JObject)given)["event"] != null)
         {
             EventLeaf leaf = new EventLeaf();
@@ -236,17 +239,10 @@
             // A source holds EventHook only when its condition has an event leaf, so it is found by name
             Type outer = typeof(Conditions).DeclaringType;
             Type hook = outer != null ? outer.GetNestedType("EventHook") : typeof(Conditions).Assembly.GetType(typeof(Conditions).Namespace == null ? "EventHook" : typeof(Conditions).Namespace + ".EventHook");
-            if (hook == null) throw new ArgumentException("an event condition arms through the EventHook include, which this source lacks");
+            if (hook == null) throw new ReadPath.ReadPathException("an event condition arms through the EventHook include, which this source lacks");
             leaf.Watch = (Func<string, object, object>)Delegate.CreateDelegate(typeof(Func<string, object, object>), hook.GetMethod("Watch"));
-            try
-            {
-                ReadPath.ResolveMethod(leaf.Method);
-                if (leaf.On != null) leaf.Target = ReadPath.Resolve("on", leaf.On, "", null);
-            }
-            catch (ReadPath.ReadPathException ex)
-            {
-                throw new ArgumentException(ex.Message);
-            }
+            ReadPath.ResolveMethod(leaf.Method);
+            if (leaf.On != null) leaf.Target = ReadPath.Resolve("on", leaf.On, "", null);
             condition.Events.Add(leaf);
         }
         else AddLeaf(condition, (Newtonsoft.Json.Linq.JObject)given, "value");
@@ -259,7 +255,7 @@
         if (!Named.TryGetValue(name, out rows))
         {
             List<string> names = new List<string>(Named.Keys);
-            throw new ArgumentException("no condition is named \"" + name + "\"; the named conditions are " + string.Join(", ", names.ToArray()));
+            throw new ReadPath.ReadPathException("no condition is named \"" + name + "\"; the named conditions are " + string.Join(", ", names.ToArray()));
         }
         foreach (object[] row in rows)
         {
@@ -278,17 +274,7 @@
         else if (literal.Type == Newtonsoft.Json.Linq.JTokenType.Boolean) value = (bool)literal;
         else value = (string)literal;
         Part part = MakePart(key, (string)fields["of"], (string)fields["path"], (string)fields["pick"], (string)fields["op"], value);
-        if (member != null)
-        {
-            try
-            {
-                part.Right = ReadPath.Resolve(key + ":right", (string)member["of"], (string)member["path"], (string)member["pick"]);
-            }
-            catch (ReadPath.ReadPathException ex)
-            {
-                throw new ArgumentException(ex.Message);
-            }
-        }
+        if (member != null) part.Right = ReadPath.Resolve(key + ":right", (string)member["of"], (string)member["path"], (string)member["pick"]);
         condition.Parts.Add(part);
     }
 
@@ -298,14 +284,7 @@
         part.Key = key;
         part.Op = op;
         part.Value = IsNumber(value) ? (object)Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) : value;
-        try
-        {
-            part.Reader = ReadPath.Resolve(key, of, path, pick);
-        }
-        catch (ReadPath.ReadPathException ex)
-        {
-            throw new ArgumentException(ex.Message);
-        }
+        part.Reader = ReadPath.Resolve(key, of, path, pick);
         return part;
     }
 

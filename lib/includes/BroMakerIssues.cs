@@ -43,7 +43,7 @@
         catch (System.Exception ex)
         {
             System.Exception cause = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
-            Note = "BroMaker's Issues could not be read: " + cause.GetType().Name + ": " + cause.Message;
+            Note = "BroMaker's Issues could not be read: " + cause;
             return null;
         }
     }
@@ -81,7 +81,7 @@
         catch (System.Exception ex)
         {
             System.Exception cause = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
-            return "BroMaker's Issues could not be counted at the run's start: " + cause.GetType().Name + ": " + cause.Message;
+            return "BroMaker's Issues could not be counted at the run's start: " + cause;
         }
     }
 
@@ -137,7 +137,7 @@
             {
                 System.Exception cause = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
                 json.Append("null");
-                string failure = "BroMaker's Issues could not be read: " + cause.GetType().Name + ": " + cause.Message;
+                string failure = "BroMaker's Issues could not be read: " + cause;
                 note = note == null ? failure : note + "; " + failure;
             }
         }

@@ -361,6 +361,20 @@ test('a step that fails where success was expected says its own error\'s first l
   assert.equal(run.results[0].error, 'Unmet expectations: expected success=true, got false: IOException: Access denied; expected result to contain "done"');
 });
 
+test('a failed step\'s line gives its command\'s own error before an unmet expectation that leaves it out', async (t) => {
+  const step = { command: 'execute_code', params: { code: 'x' }, expect: { contains: ['totalMs'] } };
+  const scriptPath = await writeTestScript(t, [step, step, step], { continueOnFailure: true });
+  const client = stubClient([{ success: false, error: 'IOException: Access denied\n  Statement at (3,1)' }, new Error('Main thread timeout\nat MainThreadDispatcher'), { success: true, result: 7 }]);
+
+  const run = await runTestScript(scriptPath, client);
+  assert.deepEqual(run.failures.map(({ error }) => error), [
+    'IOException: Access denied; expected result to contain "totalMs"',
+    'Main thread timeout; expected result to contain "totalMs"',
+    'expected result to contain "totalMs"',
+  ]);
+  assert.deepEqual(run.results.map(({ error }) => error), Array(3).fill('Unmet expectations: expected result to contain "totalMs"'));
+});
+
 test('a thrown command satisfies an expectation of failure', async (t) => {
   const scriptPath = await writeTestScript(t, [
     {

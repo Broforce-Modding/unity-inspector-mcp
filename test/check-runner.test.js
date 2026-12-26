@@ -81,6 +81,13 @@ test('a try whose failed step did not compile is not tried again, the error in i
   }
 });
 
+test('two tries whose errors differ only in their numbers, a decimal against a whole one included, end the take\'s tries', async (t) => {
+  let calls = 0;
+  answerRunTestScript(() => failedWith({ error: `the recorder had written 7 of 30 frames at ${calls++ % 2 === 0 ? 28 : 28.41} real frames a second` }));
+  const { summary } = await runCheck(t, [{ id: 'p', steps: [{ command: 'ping' }] }], ['--tries', '4']);
+  assert.deepEqual(rows(summary, 'p').map(({ tries }) => tries), [2, 2]);
+});
+
 test('once a take could not change, the play\'s later takes on that side are not run and its other plays are', async (t) => {
   answerRunTestScript((args) => (playOf(args) === 'p' ? { error: REFUSAL, passed: false, refused: true } : passed));
   const { summary, tried } = await runCheck(t, [{ id: 'p', steps: [{ command: 'ping' }], repeat: 2 }, { id: 'q', steps: [{ command: 'ping', save: 'x' }] }]);

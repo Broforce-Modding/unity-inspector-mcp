@@ -70,13 +70,16 @@
         for (int i = 0; i < n; i++) root[i] = i;
         Func<int, int> find = x =>
         {
-            while (root[x] != x) x = root[x];
+            while (root[x] != x) x = root[x] = root[root[x]];
             return x;
         };
         List<int[]> above = new List<int[]>();
-        for (int i = 0; i < n; i++)
+        List<int> open = new List<int>();
+        foreach (int i in Enumerable.Range(0, n).OrderBy(x => bounds[x].min.x))
         {
-            for (int k = 0; k < i; k++)
+            float left = bounds[i].min.x;
+            open.RemoveAll(x => bounds[x].max.x <= left);
+            foreach (int k in open)
             {
                 Bounds a = bounds[i], b = bounds[k];
                 if (!(a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y) || !related(drawn[i], drawn[k])) continue;
@@ -89,6 +92,7 @@
                 int ri = find(i), rk = find(k);
                 if (ri != rk) root[Mathf.Max(ri, rk)] = Mathf.Min(ri, rk);
             }
+            open.Add(i);
         }
         // A group ranks where its first member comes, so every constraint points from an earlier group to a later one
         int[] ranks = new int[n];

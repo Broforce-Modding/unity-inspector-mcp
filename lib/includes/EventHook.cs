@@ -75,7 +75,7 @@
             }
             catch (Exception ex)
             {
-                throw new Exception("Event method \"" + methodString + "\": could not patch " + target.DeclaringType.FullName + "." + target.Name + ": " + ex.Message);
+                throw new Exception("Event method \"" + methodString + "\": could not patch " + target.DeclaringType.FullName + "." + target.Name + ": " + ex.Message, ex);
             }
             patched[target.MethodHandle.Value] = target;
             if (!unrebuilt.Contains(target)) unrebuilt.Add(target);

@@ -12,6 +12,7 @@ async function heldCommandServer(t, answer) {
   const held = { request: null, socket: null };
   const stub = await startStubServer((request, socket) => {
     if (request.method === 'ping') reply(socket, request.id, { message: 'pong' });
+    else if (request.params?.action === 'begin') reply(socket, request.id, { success: true });
     else if (held.request === null) Object.assign(held, { request, socket });
     else answer(request, socket);
   });
@@ -104,4 +105,38 @@ test('a reply readable when the silence timer runs late, past a stall of the ser
   } finally {
     t.mock.timers.reset();
   }
+});
+
+const ADVANCE = ['lockstep', { action: 'advance', frames: 64 }];
+
+// The main thread's CPU time reaches twice the command's bound in ten lines
+async function sendCpuPast(t, { held, client }, call, framesPerLine) {
+  const cpuPerLine = commandTimeout(...ADVANCE) / 5;
+  let ended = false;
+  call.catch(() => { ended = true; });
+  for (let line = 0; line <= 10 && !ended; line++) {
+    held.socket.write(JSON.stringify({ id: held.request.id, progress: { cpuMs: 4000 + line * cpuPerLine, frame: 900 + line * framesPerLine } }) + '\n');
+    await until(() => ended || client.socket?.bytesRead === held.socket.bytesWritten, t, null, `progress line ${line} reaches the client`);
+  }
+}
+
+test('a held advance whose frames keep finishing is not timed out on the CPU time they total', { timeout: 60000 }, async (t) => {
+  const game = await heldCommandServer(t, () => {});
+  await game.client.sendCommand('lockstep', { action: 'begin' });
+  const call = game.client.sendCommand(...ADVANCE);
+  await until(() => game.held.request !== null, t, call, 'the advance reaches the game');
+  await sendCpuPast(t, game, call, 1);
+  reply(game.held.socket, game.held.request.id, { success: true, frame: 910, frames: 64 });
+  assert.equal((await call).frame, 910);
+});
+
+test('a held advance that finishes no frame is timed out on its CPU time', { timeout: 60000 }, async (t) => {
+  const game = await heldCommandServer(t, () => {});
+  await game.client.sendCommand('lockstep', { action: 'begin' });
+  const call = game.client.sendCommand(...ADVANCE);
+  const timedOut = assert.rejects(call, { code: 'COMMAND_TIMEOUT', message: /main-thread CPU time without an answer or a finished frame/ });
+  await until(() => game.held.request !== null, t, timedOut, 'the advance reaches the game');
+  await sendCpuPast(t, game, call, 0);
+  reply(game.held.socket, game.held.request.id, { success: true });
+  await timedOut;
 });

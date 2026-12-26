@@ -1,7 +1,7 @@
     public const string SourceHash = "@source-hash@";
     public sealed class ReadPathException : Exception
     {
-        public ReadPathException(string message) : base(message)
+        public ReadPathException(string message, Exception inner = null) : base(message, inner)
         {
         }
     }
@@ -426,7 +426,7 @@
                     }
                     catch (Exception ex)
                     {
-                        throw Fail(name, of, path, "could not make the " + preset + " preset's default instance: " + Unwrap(ex).Message);
+                        throw Fail(name, of, path, "could not make the " + preset + " preset's default instance: " + Unwrap(ex).Message, ex);
                     }
                     declared = presetType;
                     root = () =>
@@ -576,7 +576,7 @@
                 }
                 catch (Exception ex)
                 {
-                    throw Fail(name, of, path, "could not compile a reader of " + type.Name + "." + segment.Name + ": " + Unwrap(ex).Message);
+                    throw Fail(name, of, path, "could not compile a reader of " + type.Name + "." + segment.Name + ": " + Unwrap(ex).Message, ex);
                 }
                 try
                 {
@@ -596,7 +596,7 @@
         catch (Exception ex)
         {
             Exception inner = Unwrap(ex);
-            throw Fail(name, of, path, (at == null ? "" : "reading \"" + at + "\": ") + inner.GetType().Name + ": " + inner.Message);
+            throw Fail(name, of, path, (at == null ? "" : "reading \"" + at + "\": ") + inner.GetType().Name + ": " + inner.Message, ex);
         }
     }
 
@@ -1074,7 +1074,7 @@
         }
         catch (Exception ex)
         {
-            throw Fail(name, of, path, "could not compile a reader of " + type.Name + "." + member.Name + ": " + Unwrap(ex).Message);
+            throw Fail(name, of, path, "could not compile a reader of " + type.Name + "." + member.Name + ": " + Unwrap(ex).Message, ex);
         }
     }
 
@@ -1784,9 +1784,9 @@
         return ex;
     }
 
-    private static ReadPathException Fail(string name, string of, string path, string detail)
+    private static ReadPathException Fail(string name, string of, string path, string detail, Exception inner = null)
     {
-        return new ReadPathException("Declared read \"" + name + "\" (of " + of + ", path \"" + path + "\"): " + detail);
+        return new ReadPathException("Declared read \"" + name + "\" (of " + of + ", path \"" + path + "\"): " + detail, inner);
     }
 
     private static object Snap(object raw, bool top)

@@ -201,7 +201,8 @@ public class ClipRecorder : MonoBehaviour
 
     private static void Log(string message)
     {
-        if (cachedLogger != null) cachedLogger(message);
+        // "Clip" + "Recorder" survives the server renaming that whole word in this source to the run's class
+        if (cachedLogger != null) cachedLogger(message.Replace(typeof(ClipRecorder).Name, "Clip" + "Recorder"));
     }
 
     public static void Main()
@@ -394,13 +395,14 @@ public class ClipRecorder : MonoBehaviour
         }
         catch (Exception ex)
         {
-            if (created != null) created.Fail(ex.Message);
+            string why = Why(ex);
+            if (created != null) created.Fail(why);
             else
             {
                 if (armed != null) armed.Release();
-                WriteSentinel(outDir, ErrorFile, ex.Message);
+                WriteSentinel(outDir, ErrorFile, why);
             }
-            throw new Exception("clip recorder startup failed: " + ex.Message);
+            throw new Exception("clip recorder startup failed: " + why);
         }
     }
 
@@ -596,7 +598,7 @@ public class ClipRecorder : MonoBehaviour
                     }
                     catch (Exception ex)
                     {
-                        throw new Exception("Event method " + declaredAs(original) + ": could not patch " + original.DeclaringType.FullName + "." + original.Name + ": " + ex.Message);
+                        throw new Exception("Event method " + declaredAs(original) + ": could not patch " + original.DeclaringType.FullName + "." + original.Name + ": " + ex.Message, ex);
                     }
                     eventMethods.Add(original.MethodHandle.Value);
                 }
@@ -689,7 +691,7 @@ public class ClipRecorder : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Fail("the recording could not start: " + ex.Message);
+            Fail("the recording could not start: " + Why(ex));
         }
 
         startFrame = Time.frameCount;
@@ -925,8 +927,7 @@ public class ClipRecorder : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Log("Recording frame " + recorded + " threw " + ex);
-            Fail("recording frame " + recorded + " failed: " + ex.Message);
+            Fail("recording frame " + recorded + " failed: " + Why(ex));
         }
     }
 
@@ -939,14 +940,9 @@ public class ClipRecorder : MonoBehaviour
         {
             runner.Tick();
         }
-        catch (InvalidOperationException ex)
-        {
-            Fail(ex.Message);
-        }
         catch (Exception ex)
         {
-            Log("The plan runner threw on frame " + Time.frameCount + ": " + ex);
-            Fail("the plan failed on recorded frame " + recorded + ": " + ex.Message);
+            Fail("the plan failed on recorded frame " + recorded + ": " + Why(ex));
         }
         finally
         {
@@ -1158,8 +1154,7 @@ public class ClipRecorder : MonoBehaviour
         catch (Exception ex)
         {
             PutBackTies(cam);
-            Log("Moving the tied renderers for " + cam.name + " threw " + ex);
-            Fail("moving the tied renderers for frame " + recorded + " failed: " + ex.Message);
+            Fail("moving the tied renderers of " + cam.name + " for frame " + recorded + " failed: " + Why(ex));
         }
     }
 
@@ -1185,6 +1180,12 @@ public class ClipRecorder : MonoBehaviour
         {
             UnityEngine.Object.DestroyImmediate(image);
         }
+    }
+
+    private static string Why(Exception ex)
+    {
+        string why = ex.InnerException == null && (ex.GetType() == typeof(Exception) || ex is ReadPath.ReadPathException) ? ex.Message : ex.ToString();
+        return why.Replace(typeof(ClipRecorder).Name, "Clip" + "Recorder");
     }
 
     private void Fail(string message)

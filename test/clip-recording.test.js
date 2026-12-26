@@ -596,8 +596,8 @@ test('an advance silent past the silence window ends the wait naming the recorde
     ...frameGame({ hang: true }),
     delay: () => { game.client.silenceWindowMs = game.seen.findIndex(isProgressRead) === game.seen.length - 1 ? 300 : NO_PROGRESS_MS; },
   });
-  const outcome = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
-  const late = outcome.run.results[0].error.match(/the recording had not finished (\d+)s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/);
+  const outcome = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 }, expect: { contains: ['framesRead'] } }] });
+  const late = outcome.run.results[0].error.match(/^The clip was not recorded: the game did not run the recording's frames: Command timeout after 300ms with nothing from the game — the game may still carry the command out; the recording had not finished (\d+)s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/);
   assert.ok(late, outcome.run.results[0].error);
   const start = game.seen.findIndex((request) => request.method === 'execute_script');
   const read = game.seen.findLastIndex(isProgressRead);

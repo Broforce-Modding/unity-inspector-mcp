@@ -294,7 +294,7 @@ public class AnimationCapture : MonoBehaviour
             catch (Exception ex)
             {
                 if (LevelSeed.Aborting(ex)) throw;
-                throw new Exception("could not prepare " + outDir + ": " + ex.Message);
+                throw new Exception("could not prepare " + outDir + ": " + ex.Message, ex);
             }
 
             if (string.IsNullOrEmpty(statesFile)) throw new Exception("statesFile is required");
@@ -427,9 +427,10 @@ public class AnimationCapture : MonoBehaviour
         {
             if (created != null) created.Abort();
             if (LevelSeed.Aborting(ex)) throw;
+            string why = ex.GetType() == typeof(Exception) && ex.InnerException == null ? ex.Message : ex.ToString();
             say(StartupFailure + ex.Message);
-            WriteError(outDir, ex.Message, say);
-            throw new Exception(StartupFailure + ex.Message);
+            WriteError(outDir, why, say);
+            throw new Exception(StartupFailure + why);
         }
     }
 

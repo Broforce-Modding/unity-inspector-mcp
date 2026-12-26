@@ -71,7 +71,7 @@
 
     public static PlanRunner Arm(string plan, int rate)
     {
-        if (rate < 1 || rate > 512) throw new ArgumentException("the rate must be a whole number of frames a second from 1 to 512, got " + rate);
+        if (rate < 1 || rate > 512) throw new ReadPath.ReadPathException("the rate must be a whole number of frames a second from 1 to 512, got " + rate);
         Newtonsoft.Json.Linq.JObject given;
         try
         {
@@ -79,7 +79,7 @@
         }
         catch (Exception ex)
         {
-            throw new ArgumentException("the plan is not a JSON object: " + ex.Message);
+            throw new ReadPath.ReadPathException("the plan is not a JSON object: " + ex.Message, ex);
         }
         PlanRunner runner = new PlanRunner();
         runner.rate = rate;
@@ -105,25 +105,25 @@
         {
             foreach (string form in new[] { "action", "binding", "count", "interval", "duration" })
             {
-                if (Present(given[form])) throw new ArgumentException("cond and until apply to a sequence or tracks, not to a plan with " + form);
+                if (Present(given[form])) throw new ReadPath.ReadPathException("cond and until apply to a sequence or tracks, not to a plan with " + form);
             }
-            if ((sequence == null) == (trackList == null)) throw new ArgumentException("a plan with cond or until takes exactly one of sequence and tracks");
+            if ((sequence == null) == (trackList == null)) throw new ReadPath.ReadPathException("a plan with cond or until takes exactly one of sequence and tracks");
             runner.player = Present(given["player"]) ? Whole(given["player"], "player") : 0;
             runner.tracked = trackList != null;
-            if (runner.tracked && (trackList.Count < 2 || trackList.Count > 8)) throw new ArgumentException("tracks takes 2 to 8 tracks, got " + trackList.Count);
+            if (runner.tracked && (trackList.Count < 2 || trackList.Count > 8)) throw new ReadPath.ReadPathException("tracks takes 2 to 8 tracks, got " + trackList.Count);
             Newtonsoft.Json.Linq.JArray[] lists = runner.tracked ? trackList.Select(t => t as Newtonsoft.Json.Linq.JArray).ToArray() : new[] { sequence };
             Dictionary<string, int> trackOfKey = new Dictionary<string, int>();
             for (int t = 0; t < lists.Length; t++)
             {
                 string path = runner.tracked ? "tracks[" + t + "]" : "sequence";
-                if (lists[t] == null || lists[t].Count == 0) throw new ArgumentException(path + " must be a non-empty array of steps");
+                if (lists[t] == null || lists[t].Count == 0) throw new ReadPath.ReadPathException(path + " must be a non-empty array of steps");
                 Track track = new Track();
                 runner.tracks.Add(track);
                 for (int i = 0; i < lists[t].Count; i++)
                 {
                     Newtonsoft.Json.Linq.JObject fields = lists[t][i] as Newtonsoft.Json.Linq.JObject;
                     string at = path + "[" + i + "]";
-                    if (fields == null) throw new ArgumentException(at + " is not an object");
+                    if (fields == null) throw new ReadPath.ReadPathException(at + " is not an object");
                     PlanStep step = new PlanStep();
                     step.Index = i;
                     string action = Present(fields["action"]) ? (string)fields["action"] : null;
@@ -149,13 +149,13 @@
                     track.Steps.Add(step);
                     if (!Present(fields["cond"]))
                     {
-                        if (Present(fields["else"])) throw new ArgumentException(at + ".else applies only to a step with a cond");
+                        if (Present(fields["else"])) throw new ReadPath.ReadPathException(at + ".else applies only to a step with a cond");
                         continue;
                     }
                     step.Go = Else(fields["else"], at);
-                    if (step.Key != null && !duration.HasValue) throw new ArgumentException(at + " holds until its cond, so it needs a duration as its cap");
-                    if (step.Key == null && !Present(fields["wait"])) throw new ArgumentException(at + " pauses until its cond, so it needs a wait as its cap");
-                    if (step.HoldMs > MaxHoldMs) throw new ArgumentException(at + ".duration " + step.HoldMs + " is over the " + MaxHoldMs + "ms a hold may last");
+                    if (step.Key != null && !duration.HasValue) throw new ReadPath.ReadPathException(at + " holds until its cond, so it needs a duration as its cap");
+                    if (step.Key == null && !Present(fields["wait"])) throw new ReadPath.ReadPathException(at + " pauses until its cond, so it needs a wait as its cap");
+                    if (step.HoldMs > MaxHoldMs) throw new ReadPath.ReadPathException(at + ".duration " + step.HoldMs + " is over the " + MaxHoldMs + "ms a hold may last");
                     step.Cond = Compile(fields["cond"], at + ".cond");
                 }
                 foreach (PlanStep step in track.Steps)
@@ -163,7 +163,7 @@
                     if (step.Key == null) continue;
                     int earlier;
                     if (trackOfKey.TryGetValue(step.Key, out earlier) && earlier != t)
-                        throw new ArgumentException("tracks " + (earlier + 1) + " and " + (t + 1) + " both press " + step.Label + "; two tracks may not press the same key");
+                        throw new ReadPath.ReadPathException("tracks " + (earlier + 1) + " and " + (t + 1) + " both press " + step.Label + "; two tracks may not press the same key");
                     trackOfKey[step.Key] = t;
                 }
                 int next = 0;
@@ -191,7 +191,7 @@
             Newtonsoft.Json.Linq.JObject untilFields = given["until"] as Newtonsoft.Json.Linq.JObject;
             if (Present(given["until"]))
             {
-                if (untilFields == null || !Present(untilFields["cond"])) throw new ArgumentException("until must be an object {cond, within, else} with a cond");
+                if (untilFields == null || !Present(untilFields["cond"])) throw new ReadPath.ReadPathException("until must be an object {cond, within, else} with a cond");
                 runner.within = Present(untilFields["within"]) ? Whole(untilFields["within"], "until.within") : 0;
                 runner.untilGo = Else(untilFields["else"], "until");
                 runner.until = Compile(untilFields["cond"], "until.cond");
@@ -213,7 +213,7 @@
     private static int Whole(Newtonsoft.Json.Linq.JToken token, string path)
     {
         if (token.Type != Newtonsoft.Json.Linq.JTokenType.Integer || (long)token < 0 || (long)token > int.MaxValue)
-            throw new ArgumentException(path + " must be a whole number from 0, got " + token.ToString(Newtonsoft.Json.Formatting.None));
+            throw new ReadPath.ReadPathException(path + " must be a whole number from 0, got " + token.ToString(Newtonsoft.Json.Formatting.None));
         return (int)token;
     }
 
@@ -223,7 +223,7 @@
         string value = token.Type == Newtonsoft.Json.Linq.JTokenType.String ? (string)token : null;
         if (value == "fail") return false;
         if (value == "go") return true;
-        throw new ArgumentException(path + ".else must be \"fail\" or \"go\", got " + token.ToString(Newtonsoft.Json.Formatting.None));
+        throw new ReadPath.ReadPathException(path + ".else must be \"fail\" or \"go\", got " + token.ToString(Newtonsoft.Json.Formatting.None));
     }
 
     private static Conditions.Condition Compile(Newtonsoft.Json.Linq.JToken cond, string path)
@@ -232,9 +232,9 @@
         {
             return Conditions.Compile(cond.ToString(Newtonsoft.Json.Formatting.None));
         }
-        catch (ArgumentException ex)
+        catch (ReadPath.ReadPathException ex)
         {
-            throw new ArgumentException(path + ": " + ex.Message);
+            throw new ReadPath.ReadPathException(path + ": " + ex.Message, ex.InnerException);
         }
     }
 
@@ -489,7 +489,7 @@
         Newtonsoft.Json.Linq.JObject refused = new Newtonsoft.Json.Linq.JObject { ["success"] = false, ["error"] = message };
         Release();
         result = refused.ToString(Newtonsoft.Json.Formatting.None);
-        throw new InvalidOperationException(message);
+        throw new ReadPath.ReadPathException(message);
     }
 
     private static Newtonsoft.Json.Linq.JObject Poll(int planId)

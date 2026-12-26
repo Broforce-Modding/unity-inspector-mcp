@@ -1,6 +1,7 @@
 import { TEST_RESULTS_SCRATCH } from './support/session.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, appendFile, rm, readFile, readdir, utimes } from 'fs/promises';
 import { tmpdir } from 'os';
 import path from 'path';
@@ -8,6 +9,7 @@ import path from 'path';
 import { startStubServer, reply } from './support/stub-server.js';
 import { FAKE_GAME, fakeProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
+import { member } from './support/csharp-member.js';
 
 let answer = (request, socket) => reply(socket, request.id, { success: true });
 const requests = [];
@@ -32,6 +34,7 @@ const {
   runTestScript, compactTestScriptReply, CSHARP_SCRIPTS_DIR, UMM_FLUSH_WAIT_MS, STEP_PREVIEW_MAX_CHARS, REPORT_FIELD_MAX_CHARS,
 } = await import('../lib/script-library.js');
 const { REPLY_MAX_CHARS, RESULTS_SESSION_IDLE_MS, TEST_RESULTS_KEEP, compactReply, replyText } = await import('../lib/reply-bound.js');
+const { recorderSource } = await import('../lib/clip-recording.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
 const {
   LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_RUN_CLOCK_END_CODE, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
@@ -631,6 +634,242 @@ test('conditioned plans and waitFor steps send one script per kind and include s
   const unmet = await runTestScript(await writeScript(t, { hold: true, steps: [wait(grounded)] }), client, { isRunning: async () => true });
   assert.match(unmet.results[0].error, /still false after 5 frames/);
   assert.deepEqual(sent('unload_script').map(({ params }) => params), [{ name: waited }]);
+});
+
+const csharpSkip = ['mono', 'mcs'].every((tool) => spawnSync('which', [tool]).status === 0) ? false : 'needs mono and mcs';
+
+async function runCSharp(t, source) {
+  const dir = await tempDir(t);
+  await writeFile(path.join(dir, 'harness.cs'), source, 'utf-8');
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: 'utf-8' });
+    assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
+    return result.stdout;
+  };
+  run('mcs', ['-r:System.Core.dll', '-out:harness.exe', 'harness.cs']);
+  return run('mono', ['harness.exe']);
+}
+
+const PLAN_STUBS = `namespace Newtonsoft.Json { public enum Formatting { None } }
+namespace Newtonsoft.Json.Linq
+{
+    public enum JTokenType { Boolean }
+    public class JToken
+    {
+        public object Value;
+        public JTokenType Type { get { return JTokenType.Boolean; } }
+        public static implicit operator JToken(bool value) { return new JToken { Value = value }; }
+        public static implicit operator JToken(string value) { return new JToken { Value = value }; }
+        public static explicit operator bool(JToken token) { return (bool)token.Value; }
+        public static explicit operator int(JToken token) { return (int)token.Value; }
+        public static explicit operator string(JToken token) { return (string)token.Value; }
+        public string ToString(Formatting format) { return "{}"; }
+    }
+    public class JObject : JToken
+    {
+        Dictionary<string, JToken> fields = new Dictionary<string, JToken>();
+        public JToken this[string name]
+        {
+            get { return fields.ContainsKey(name) ? fields[name] : null; }
+            set { fields[name] = value; }
+        }
+    }
+}
+namespace Unity_Inspector_Mod
+{
+    public static class InputSimulator
+    {
+        public static object StartPlan(Newtonsoft.Json.Linq.JObject plan, object owner)
+        {
+            return new Newtonsoft.Json.Linq.JObject { ["success"] = false, ["error"] = "Unknown binding \\"Nobody/Fly\\"" };
+        }
+    }
+}
+public static class ReadPath
+{
+${member(classSource('ReadPath'), 'public sealed class ReadPathException')}
+    public static string Json(Dictionary<string, object> fields) { return (string)fields["error"]; }
+}
+public class PlanRunner
+{
+    public class Track { public List<int> Steps; }
+    public bool Refused, Done;
+    object owner = new object();
+    string result;
+    static string Renumber(string why, int first, int count) { return why; }
+    public void Tick()
+    {
+        if (Refused) Start(new Newtonsoft.Json.Linq.JObject(), -1, null);
+        Array.Copy(new int[1], new string[1], 1);
+    }
+    public void Release() { }
+    public string Result() { return result; }
+${member(classSource('PlanRunner'), 'private int Start(')}
+}
+`;
+
+test('a conditioned plan whose tick throws replies with the exception\'s type and stack, and one the mod refuses with one line', { skip: csharpSkip }, async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = (request, socket) => {
+    if (request.method === 'inspect_component') return reply(socket, request.id, { success: true, instanceId: 7, value: '{"done":true,"frame":1,"result":{"success":true}}' });
+    reply(socket, request.id, { success: true, frame: 1 });
+  };
+  startRecording();
+  const plan = { command: 'simulate_input', params: { sequence: [{ action: 'jump', duration: 200, cond: { of: 'bro', path: 'health', op: '>', value: 0 } }] } };
+  const run = await runTestScript(await writeScript(t, { hold: true, steps: [plan] }), client, { isRunning: async () => true });
+  assert.equal(run.passed, true, JSON.stringify(run.error ?? run.results));
+
+  const output = await runCSharp(t, `using System;
+using System.Collections.Generic;
+public class MonoBehaviour { }
+public static class Time { public static int frameCount = 1; }
+${PLAN_STUBS}
+public static class Harness
+{
+${member(sent('execute_script')[0].params.source, 'public class PlanRunnerHost')}
+    public static void Main()
+    {
+        foreach (bool refused in new[] { false, true })
+        {
+            PlanRunnerHost host = new PlanRunnerHost();
+            host.Runner = new PlanRunner { Refused = refused };
+            Console.Write(host.State + "\\0");
+        }
+    }
+}
+`);
+  const [threw, refused] = output.split('\0');
+  assert.match(threw, /^System\.ArrayTypeMismatchException: /);
+  assert.match(threw, /\bat PlanRunner\.Tick\b/);
+  assert.equal(refused, 'the plan was refused: Unknown binding "Nobody/Fly"');
+});
+
+test('a recorded plan whose tick throws fails with the exception\'s type and stack, alike on every launch, and one the mod refuses with one line', { skip: csharpSkip }, async (t) => {
+  const launches = ['ClipRecorder_0123456789abcdef', 'ClipRecorder_fedcba9876543210'];
+  const recorders = await Promise.all(launches.map(async (name) => {
+    const source = await recorderSource(name);
+    return `public class ${name}
+{
+    PlanRunner runner;
+    bool reading;
+    int recorded = 3;
+    static bool eventFailureLogged;
+    static Action<string> cachedLogger = message => Console.Write("logged: " + message + "\\0");
+    void Fail(string message) { Console.Write(message + "\\0"); }
+${['private void StepPlan()', 'private static string Why(', 'private static void EventFailed(', 'private static void Log('].map((signature) => member(source, signature)).join('')}
+    public static void Run()
+    {
+        new ${name} { runner = new PlanRunner() }.StepPlan();
+        try { new PlanRunner().Tick(); }
+        catch (Exception ex) { EventFailed(typeof(${name}).GetMethod("Run"), ex); }
+        new ${name} { runner = new PlanRunner { Refused = true } }.StepPlan();
+    }
+}
+`;
+  }));
+  const output = await runCSharp(t, `using System;
+using System.Collections.Generic;
+using System.Reflection;
+public static class Time { public static int frameCount = 1; }
+${PLAN_STUBS}
+${recorders.join('')}
+public static class Harness
+{
+    public static void Main() { ${launches.map((name) => `${name}.Run();`).join(' ')} }
+}
+`);
+  const texts = output.split('\0');
+  const [threw, logged, refused] = texts;
+  assert.deepEqual(texts.slice(3, 6), [threw, logged, refused]);
+  assert.match(threw, /^the plan failed on recorded frame 3: System\.ArrayTypeMismatchException: /);
+  assert.match(threw, /\bat PlanRunner\.Tick\b/);
+  assert.match(threw, /\bat ClipRecorder\.StepPlan\b/);
+  assert.match(logged, /^logged: Recording a call of ClipRecorder\.Run threw System\.ArrayTypeMismatchException: /);
+  assert.equal(refused, 'the plan failed on recorded frame 3: the plan was refused: Unknown binding "Nobody/Fly"');
+});
+
+const READ_STUBS = `namespace UnityEngine
+{
+    public struct Color { }
+    public class Object
+    {
+        public int GetInstanceID() { return 0; }
+        public static Object[] FindObjectsOfType(System.Type type) { return new Object[0]; }
+    }
+    public class Material : Object
+    {
+        public bool HasProperty(string name) { return false; }
+        public Color GetColor(string name) { return new Color(); }
+    }
+    public class Component : Object { public GameObject gameObject; }
+    public class GameObject : Object { public SceneManagement.Scene scene; public bool activeInHierarchy; }
+    public class Renderer : Component { public Material sharedMaterial; }
+    public class AudioSource : Component { }
+    public static class Resources
+    {
+        public static Object[] FindObjectsOfTypeAll(System.Type type) { System.Array.Copy(new int[1], new string[1], 1); return null; }
+    }
+}
+namespace UnityEngine.SceneManagement
+{
+    public struct Scene { public bool IsValid() { return true; } public bool isLoaded { get { return true; } } }
+    public enum LoadSceneMode { Single }
+    public static class SceneManager { public static event System.Action<Scene, LoadSceneMode> sceneLoaded; }
+}
+namespace UnityModManagerNet { public class UnityModManager { public class ModInfo { public string Id; } public class ModEntry { public ModInfo Info; } } }
+namespace Fixture { public class Thing : UnityEngine.Component { } }
+public class TestVanDammeAnim : UnityEngine.Component { public UnityEngine.Renderer Renderer; public Gun gunSprite; }
+public class Gun { public UnityEngine.Renderer meshRender; }
+public class Player { public TestVanDammeAnim character; }
+public static class HeroController { public static Player[] players; }
+public class Unit : UnityEngine.Component { }
+public class Mook : Unit { }
+public static class Map { public static System.Collections.Generic.List<Unit> units; }
+public static class BroMakerIssues
+{
+    public const string BaselineSlot = "";
+    public static string Note;
+    public static System.Collections.IList Entries() { return null; }
+    public static System.Action Flusher() { return null; }
+}
+`;
+
+test('a declared read that fails on another exception replies with its type and stack, and a refused path with one line', { skip: csharpSkip }, async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  answer = (request, socket) => {
+    const { code } = request.params ?? {};
+    if (code?.includes('ReadPath.RootType(root[0]')) return reply(socket, request.id, { success: true, resultSet: true, result: '[null,null]' });
+    reply(socket, request.id, { success: true, resultSet: true, result: '{"ok":true,"values":{},"threw":0}' });
+  };
+  startRecording();
+  const reads = [{ name: 'gone', of: 'find:Fixture.Thing#1', path: '' }, { name: 'lost', of: 'type:Fixture.Thing', path: 'Missing' }];
+  const run = await runTestScript(await writeScript(t, { steps: reads.map((read) => ({ read: [read] })) }), client, { isRunning: async () => true });
+  assert.equal(run.passed, true, JSON.stringify(run.error ?? run.results));
+  const steps = sent('execute_code').map(({ params }) => params.code).filter((code) => code.includes('ReadPath.ReadAll(readers)'))
+    .map((code, at) => `    public static string Step${at}()\n    {\n${code.slice(code.indexOf('ReadPath.Reader[] readers'))}    }\n`);
+
+  const output = await runCSharp(t, `using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+${READ_STUBS}
+${classSource('ReadPath')}
+public static class Harness
+{
+${steps.join('')}
+    public static void Main()
+    {
+        Console.WriteLine(Step0());
+        Console.WriteLine(Step1());
+    }
+}
+`);
+  const [threw, refused] = output.trim().split('\n').map((text) => JSON.parse(text).error);
+  assert.match(threw, /^ReadPath\+ReadPathException: Declared read "gone" [^\n]* ---> System\.ArrayTypeMismatchException: /);
+  assert.match(threw, /\bat UnityEngine\.Resources\.FindObjectsOfTypeAll\b/);
+  assert.match(refused, /^Declared read "lost" \(of type:Fixture\.Thing, path "Missing"\): Thing has no field or property "Missing"[^\n]*$/);
 });
 
 test('a client declares each include once per game: a later run\'s pre-run check, level seed hold, include step and reads check its source hash, a miss declares it at once, and a new connection starts with no record', async (t) => {
