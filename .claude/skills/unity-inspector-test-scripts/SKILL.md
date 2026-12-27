@@ -10,7 +10,7 @@ Read the script format and every field in [references/script-format.md](referenc
 ## Choosing to script
 
 1. Run `list_test_scripts` and, for a mod change, read the "Scenarios for a Mod Change" table in `references/script-format.md`. When an existing script covers the case, run it and go to Reading a run.
-2. Write a script when the same game-side tool calls will run more than once, when a step must wait on game state, or when the game must be restored however the run ends. Otherwise call the tools by hand.
+2. Write a script when the same game-side tool calls will run more than once, when a step other than a `simulate_input` plan must wait on game state, or when the game must be restored however the run ends. Otherwise call the tools by hand.
 3. Save it in `scripts/tests/`.
 
 ## Writing a script

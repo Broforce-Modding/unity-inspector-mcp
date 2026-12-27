@@ -41,6 +41,7 @@ import { checkedLogMirrorPaths, csString, logMirrorPaths, mirroredGame, removeLo
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
+import { isConditionedPlan } from './lib/plan-runner.js';
 import { toolArguments, toolDefinitions } from './lib/tool-definitions.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
 import { LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, declareOnce, includeLines, sendDeclaredOnce, sendGameCode } from './lib/script-include.js';
@@ -2307,6 +2308,19 @@ const asSentence = (text) => (/[.!?]$/.test(String(text).trim()) ? String(text).
 // starts and cleared in a finally, so a sweep that throws releases it on the way out.
 let activeSweep = null;
 const activeTestScripts = new Set();
+
+async function withActiveRun(script, run, { direct = false } = {}) {
+  const running = { script, direct, levelSeed: false, heldOrder: false, runClock: false, scripts: new Set(), claims: new Set(), stopping: false };
+  activeTestScripts.add(running);
+  holdStandby();
+  try {
+    return await run(running);
+  } finally {
+    activeTestScripts.delete(running);
+    dropStandby();
+  }
+}
+
 let launchesRunning = 0;
 
 const SWEEP_SAFE_TOOLS = new Set([
@@ -3606,6 +3620,13 @@ async function callTool(request, signal) {
       else if (name !== 'game_state') throw Object.assign(new Error(pendingRefusal()), targetAbsent ? { meta: { instanceAbsent: true } } : {});
       refuseDuringSweep(name, args);
     }
+    if (name === 'simulate_input' || name === 'run_test_script') {
+      const conditioned = name === 'simulate_input' && isConditionedPlan(args);
+      const others = [...activeTestScripts].filter(({ direct }) => direct || conditioned);
+      if (others.length > 0) {
+        throw new Error(`Cannot run ${name} while ${others.map(({ script }) => script).join(', ')} is running: a plan with "cond" or "until" holds the game and reads it every frame, so nothing else may run frames or end a hold. Wait, then call again.`);
+      }
+    }
     let result;
 
     switch (name) {
@@ -3798,6 +3819,18 @@ async function callTool(request, signal) {
         break;
 
       case "simulate_input": {
+        if (isConditionedPlan(args)) {
+          const plan = { name, hold: true, steps: [{ command: name, params: args }] };
+          const run = await withActiveRun(name, (running) => runTestScript(plan, unityClient, { signal, running, direct: true }), { direct: true });
+          const step = run.results?.[0];
+          const error = run.error ?? step?.error ?? run.canceled;
+          result = {
+            ...step?.result,
+            ...(error === undefined ? {} : { success: false, error }),
+            ...(run.lockstep ? { lockstep: run.lockstep } : {}),
+          };
+          break;
+        }
         const problem = simulateInputProblem(args);
         if (problem) throw new Error(problem);
         result = await unityClient.sendCommand("simulate_input", {
@@ -3869,36 +3902,28 @@ async function callTool(request, signal) {
         if (!script) {
           throw new Error("Script name or path is required");
         }
-        const running = { script, levelSeed: false, heldOrder: false, runClock: false, scripts: new Set(), claims: new Set(), stopping: false };
         const config = activeConfig();
-        activeTestScripts.add(running);
-        holdStandby();
-        try {
-          result = await withHeldMirror(async (endpoint) => {
-            const full = await runTestScript(script, unityClient, {
-              args: args.args ?? {},
-              clip: args.clip,
-              screenshots: (uncut && request.params._meta?.[SCREENSHOTS_META]) || null,
-              logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
-              gameStart: () => gameStartTime(activeConfig()),
-              crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
-              refreshLogs: endpoint ? () => withLogMirrors(unityClient, endpoint) : null,
-              ...(endpoint && config.placed
-                ? {
-                    unfetchedLogs: `${capitalized(targetDescription())} ended before its logs were synced after the run, so the run's lines ` +
-                      `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
-                  }
-                : {}),
-              toolArguments: toolArguments(),
-              signal,
-              running,
-            });
-            return uncut ? full : compactTestScriptReply(full, { script });
+        result = await withActiveRun(script, (running) => withHeldMirror(async (endpoint) => {
+          const full = await runTestScript(script, unityClient, {
+            args: args.args ?? {},
+            clip: args.clip,
+            screenshots: (uncut && request.params._meta?.[SCREENSHOTS_META]) || null,
+            logPaths: endpoint ? () => logMirrorPaths(endpoint) : () => targetLogPaths(),
+            gameStart: () => gameStartTime(activeConfig()),
+            crashLog: (sinceMs) => gameStdoutTail(activeConfig(), sinceMs),
+            refreshLogs: endpoint ? () => withLogMirrors(unityClient, endpoint) : null,
+            ...(endpoint && config.placed
+              ? {
+                  unfetchedLogs: `${capitalized(targetDescription())} ended before its logs were synced after the run, so the run's lines ` +
+                    `were not fetched: the logs its game wrote arrive here within about a minute after it ends, at ${config.playerLog} and ${config.ummLog}`,
+                }
+              : {}),
+            toolArguments: toolArguments(),
+            signal,
+            running,
           });
-        } finally {
-          activeTestScripts.delete(running);
-          dropStandby();
-        }
+          return uncut ? full : compactTestScriptReply(full, { script });
+        }));
         break;
       }
 

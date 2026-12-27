@@ -636,6 +636,122 @@ test('conditioned plans and waitFor steps send one script per kind and include s
   assert.deepEqual(sent('unload_script').map(({ params }) => params), [{ name: waited }]);
 });
 
+const DIRECT_PLAN = { sequence: [{ action: 'right', duration: 5000, cond: { of: 'bro', path: 'X', op: '>=', value: 200 } }], player: 0 };
+
+function directGame(t, { result, ended = true, onRead = () => {} }) {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  let reads = 0;
+  answer = (request, socket) => {
+    const { method, params } = request;
+    if (method === 'inspect_component') {
+      onRead(++reads);
+      const state = result !== undefined && reads === 3 ? { done: true, frame: 3, result } : { done: false, frame: reads };
+      return reply(socket, request.id, { success: true, instanceId: 7, value: JSON.stringify(state) });
+    }
+    reply(socket, request.id, { success: true, frame: 1, ...(method === 'lockstep' && params.action === 'end' ? { ended } : {}) });
+  };
+  startRecording();
+}
+
+const directCall = (args, options) => handleToolCall({ params: { name: 'simulate_input', arguments: args } }, options);
+const holdLines = () => requests.filter(({ method }) => method !== 'ping').flatMap(({ method, params }) => {
+  if (method === 'lockstep') return [params.action];
+  if (method !== 'execute_code') return [method];
+  return isRunClockHold(params.code) ? ['clock on'] : params.code === LEVEL_SEED_RUN_CLOCK_END_CODE ? ['clock off'] : [];
+});
+
+test('a direct simulate_input with a cond holds the game, runs the plan with no level seed install and answers with the plan\'s own result', async (t) => {
+  const result = { success: true, framesRead: [null], cond: [{ frames: 2, met: true, values: { value: 201 } }], until: { met: true, values: { value: 0 } } };
+  directGame(t, { result });
+  const args = { ...DIRECT_PLAN, until: { cond: { of: 'bro', path: 'health', op: '<=', value: 0 }, within: 90, else: 'go' } };
+  const response = await directCall(args);
+  assert.deepEqual(JSON.parse(response.content[0].text), result);
+  assert.equal(response.isError, undefined);
+  assert.deepEqual(holdLines(), ['begin', 'execute_script', 'inspect_component', 'advance', 'inspect_component', 'advance', 'inspect_component', 'end']);
+  assert.deepEqual(JSON.parse(sent('execute_script')[0].params.args.plan), args);
+});
+
+test('a direct simulate_input whose condition runs out, or whose hold on the game was lost, is an error saying so', async (t) => {
+  const result = { success: false, error: 'step 0 (right): its condition did not hold; it last read {"value":120}', cond: [{ frames: 150, met: false, values: { value: 120 } }] };
+  directGame(t, { result });
+  const unmet = await directCall(DIRECT_PLAN);
+  assert.equal(unmet.isError, true);
+  assert.deepEqual(JSON.parse(unmet.content[0].text), result);
+
+  directGame(t, { result: { success: true, cond: [null] }, ended: false });
+  const lost = await directCall(DIRECT_PLAN);
+  assert.equal(lost.isError, true);
+  const { success, error } = JSON.parse(lost.content[0].text);
+  assert.equal(success, false);
+  assert.match(error, /^The run lost its hold on the game: /);
+});
+
+test('while a direct simulate_input with a cond runs, a plain one, a test script and another one are refused, and it runs on', async (t) => {
+  const script = await writeScript(t, { hold: true, steps: [{ command: 'ping' }] });
+  const calls = [
+    ['simulate_input', { action: 'jump' }],
+    ['run_test_script', { script }],
+    ['simulate_input', DIRECT_PLAN],
+  ];
+  let others;
+  directGame(t, {
+    result: { success: true, cond: [null] },
+    onRead: (reads) => { if (reads === 1) others = calls.map(([name, args]) => handleToolCall({ params: { name, arguments: args } })); },
+  });
+  const first = await directCall(DIRECT_PLAN);
+  assert.deepEqual((await Promise.all(others)).map((response) => response.content[0].text.split(': ').slice(0, 2).join(': ')), [
+    'Error: Cannot run simulate_input while simulate_input is running',
+    'Error: Cannot run run_test_script while simulate_input is running',
+    'Error: Cannot run simulate_input while simulate_input is running',
+  ]);
+  assert.equal(first.isError, undefined, first.content[0].text);
+  assert.deepEqual(holdLines(), ['begin', 'execute_script', 'inspect_component', 'advance', 'inspect_component', 'advance', 'inspect_component', 'end']);
+});
+
+test('a canceled direct simulate_input with a cond unloads its plan and lets the game go', { timeout: 20000 }, async (t) => {
+  setProcReader(fakeProcReader({ 900: { ...FAKE_GAME, cwd: '/game', startTicks: 100 } }));
+  t.after(() => setProcReader(fakeProcReader({})));
+  const controller = new AbortController();
+  directGame(t, { onRead: (reads) => { if (reads === 3) controller.abort(); } });
+  await directCall(DIRECT_PLAN, { signal: controller.signal });
+  assert.equal(sent('inspect_component').length, 3);
+  assert.deepEqual(holdLines().slice(-3), ['inspect_component', 'unload_script', 'end']);
+});
+
+test('a server stopped during a direct simulate_input with a cond takes its plan out of the game', { timeout: 20000 }, async (t) => {
+  startRecording();
+  const mod = modeledMod({ busy: (request) => (request.method === 'inspect_component' ? 400 : 0) });
+  answer = mod.answer;
+  t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
+  const running = cancelAtEnd(t, (signal) => directCall(DIRECT_PLAN, { signal }));
+  await until(() => sent('inspect_component').length > 0, t, running);
+  t.mock.method(console, 'error', () => {});
+  let left = null;
+  await shutdownServer('SIGTERM', { exit: () => { left = mod.state(); } });
+  await running;
+  assert.deepEqual(left, CLEAN);
+});
+
+test('a direct simulate_input refuses what belongs to a test script, before the game, and sends a plain plan alone', async (t) => {
+  directGame(t, {});
+  const refusals = [
+    [{ sequence: [{ wait: 100, cond: { of: 'bro', path: 'X', op: '==', value: '{{x}}' } }] }, /no value for \{\{x\}\}/],
+    [{ sequence: [{ action: 'jump', cond: 'rest' }] }, /sequence\[0\]\\" holds its key until its \\"cond\\", so it needs a \\"duration\\" as its cap/],
+  ];
+  for (const [args, pattern] of refusals) {
+    const response = await directCall(args);
+    assert.equal(response.isError, true);
+    assert.match(response.content[0].text, pattern);
+  }
+  assert.deepEqual(holdLines(), []);
+
+  const plain = { sequence: [{ action: 'right', duration: 100 }, { wait: 50 }], player: 1 };
+  await directCall(plain);
+  assert.deepEqual(requests.filter(({ method }) => method !== 'ping').map(({ method, params }) => [method, params]).slice(-1), [['simulate_input', plain]]);
+  assert.deepEqual(holdLines(), ['simulate_input']);
+});
+
 const csharpSkip = ['mono', 'mcs'].every((tool) => spawnSync('which', [tool]).status === 0) ? false : 'needs mono and mcs';
 
 async function runCSharp(t, source) {
