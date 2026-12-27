@@ -182,7 +182,7 @@ test('a launch whose startup scene loads never settle fails at the instance budg
 
   assert.equal(result.success, false, result.message);
   assert.equal(result.state, 'unsettled');
-  assert.match(result.message, /The game answers, but its scene loads had not settled after 1\.5s \(\d+ attempts\): the game is still on its LoadingScreen scene/);
+  assert.match(result.message, /The game answers, but was not ready after 1\.5s \(\d+ attempts\): the game is still on its LoadingScreen scene/);
   assert.match(result.message, /call wait_for_game to keep waiting for it/);
 });
 

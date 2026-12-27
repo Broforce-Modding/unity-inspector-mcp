@@ -145,7 +145,7 @@ There are 33, 32 from the server and `restart_server` from the wrapper.
 | `read_log` | Read the game's log, or only the lines written since the last read. |
 | `launch_game` | Launch Broforce and wait until it answers with its own startup scene loads done, or point the server at a running or remote game. |
 | `stop_game` | Stop the game this server is pointed at. |
-| `wait_for_game` | Wait until the game answers and no scene load is under way. |
+| `wait_for_game` | Wait until the game answers and its scene has settled, and until a menu takes input when given one. |
 | `restart_server` | Restart `index.js` in place to pick up code changes. Provided by `wrapper.js`. |
 
 ## Scripts

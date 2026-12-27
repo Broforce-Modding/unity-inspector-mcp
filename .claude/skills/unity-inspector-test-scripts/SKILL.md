@@ -18,7 +18,7 @@ Read the script format and every field in [references/script-format.md](referenc
 1. Open with steps that undo whatever an earlier failed run of this script left changed, each a no-op when nothing is left.
 2. Give the first press `until` with an `expect`, so a run started on the loading screen waits the load out.
 3. Take any record of what the run found (a value its last steps compare against or restore) on every run, never only when absent.
-4. In a script that loads levels, poll after the restore steps until any load in progress has settled, as the `settled in` step of `scripts/tests/game-states.json` does, and only then record the level the run started in.
+4. In a script that loads levels, add a `wait_for_game` step after the restore steps, and only then record the level the run started in.
 5. Wait for game state by polling, never with a fixed wait: `until` in a script, a loop reading the state back through a tool in any other driver:
    - Compare a float the game or a mod stores from `Time.time`, in a field or a collection field's item, alone or plus or minus another value, with `LevelSeed.LevelTime()`, never `Time.time`. Declare `LevelSeed` before the first such poll with an `execute_code` step or direct call whose code is `// #include LevelSeed`.
    - After a `go_to_level` or `restart_level` step the next step needs no wait, unless a bro's once-only intro holds the game, the reply carrying `cutscene: "CutscenePause"`. Poll an `execute_code` step with `until` for `LevelSeed.LevelTime()` past the active `SkippableCutsceneControl`'s `startTime + delayBeforeSkippable`, then add a `simulate_input` `start` step and poll `game_state` with `until` for `"pauseState": "UnPaused"` and a live bro, as `scripts/tests/levels.json` does. On a level where the bro spawns straight in, the intro starts after the reply: when the bro's intro hasn't played, poll `game_state` with `until` for `"pauseState": "CutscenePause"` first, then skip it the same way.
@@ -26,7 +26,7 @@ Read the script format and every field in [references/script-format.md](referenc
      ```json
      { "command": "game_state", "until": { "timeout": 60, "interval": 1 }, "expect": { "contains": ["\"state\": \"alive\""] } }
      ```
-   - Before each menu press, poll an `execute_code` step with `until` for the menu to take it, as `scripts/tests/game-states.json` does: the pressed menu's `MenuActive` true and, in a `Menu` subclass that runs `Menu.RunInput`, `LevelSeed.LevelTime() - Menu.LastInputTime` at least 0.2 before a direction and 0.05 before an accept or decline. `SaveSlotsMenu` and `OnlineOrOfflineMenu` don't run it: poll only their open flags, and `OnlineOrOfflineMenu`'s `canInput` and `onlineAvalable` before a direction.
+   - Before each menu press, add a `wait_for_game` step whose `menu` is the pressed menu's class. `OnlineOrOfflineMenu` isn't a `Menu`: poll its `isOpen` with `until`, and its `canInput` and `onlineAvalable` before a direction.
    - Open a pause for player 0 with `start`; its `down` and `fire` work whichever controller player 0 is on. Press a menu the keyboard owns, a pause `escape` opened included, only with a keyboard player's directions, `fire` and `special`.
    - Make every poll's timeout at least 10 s.
    - Use a fixed wait only after a step whose effect no command can read back.

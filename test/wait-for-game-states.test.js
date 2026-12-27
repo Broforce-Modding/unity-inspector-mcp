@@ -16,7 +16,7 @@ const stub = await startStubServer((request, socket) => onPing(request, socket))
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
 const { configureLaunchTiming, handleToolCall, unityClient } = await import('../index.js');
-const { TOKEN_FILE_ENV } = await import('../lib/unity-client.js');
+const { TOKEN_FILE_ENV, scenePendingCode } = await import('../lib/unity-client.js');
 
 test.after(() => stub.close());
 
@@ -132,7 +132,7 @@ test('wait_for_game waits out a scene load under way and ends unsettled when it 
   const { payload } = await waitForGame(t, { timeout: 0.6, interval: 0.05 });
   assert.equal(payload.success, false);
   assert.equal(payload.state, 'unsettled', payload.message);
-  assert.match(payload.message, /scene loads had not settled after [\d.]+s \(\d+ attempts\): a scene load is under way \(scene LoadingScreen\)/);
+  assert.match(payload.message, /The game answers, but was not ready after [\d.]+s \(\d+ attempts\): a scene load is under way \(scene LoadingScreen\)/);
 
   reads = 0;
   const waiting = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'wait_for_game', arguments: { interval: 0.05 } } }, { signal }));
@@ -161,7 +161,7 @@ async function newGame(t, token) {
 function startingGame() {
   const game = { pending: 'the game is still on its LoadingScreen scene', methods: [] };
   onPing = (request, socket) => {
-    const read = request.method === 'execute_code' && request.params.code.includes('SceneLoader');
+    const read = request.method === 'execute_code' && request.params.code === scenePendingCode();
     game.methods.push(read ? 'scene-read' : request.method);
     reply(socket, request.id, read ? { success: true, result: game.pending, resultSet: true, output: '' } : { gameObjects: [] });
   };

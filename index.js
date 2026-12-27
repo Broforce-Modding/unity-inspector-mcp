@@ -15,7 +15,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, capitalized, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
+import { COMMAND_CANCELED, COMMAND_TIMEOUT, HANDSHAKE_TIMEOUT, UNITY_PRODUCT_DIR, UnityInspectorClient, canceledError, capitalized, defaultPort, digestToken, isHandshakeRefusal, placedConnectionHold, placedTokenSearch, readTokenFile, remoteTokenSearch, scenePendingCode, simulateInputProblem, TOKEN_FILE_ENV, tokenSearchIn, toolCommand, unityDataDirs } from './lib/unity-client.js';
 import { captureCommandHelp, configuredGameHost, defaultProcReader, isLoopbackHost, parseStatStartTicks, remoteEndpoint, activeUmmLog, composeExtraLaunchArgs, forgetCommandHelp, gameBuild, gameDataLocations, setUnplaceableInstancesCheck, gameStartTime, instanceModeChecked, instanceProbeFailure, invalidateGameProcessScan, isGameRunning, isWsl, killGame, listInstances, ownedGameProcesses, parseRemoteAddress, probeInstanceMode, processIdentityLive, readEndpointRecord, readValidatedPidfile, removeInstance, resolveLaunchCommand, runCommandCapture, spawnDetached, userGameOutOfReach } from './lib/game-process.js';
 import { IGNORE_SIGNALS_FLAG, INSTANCE_ID_ENV, LAUNCH_LABELS_ENV, LAUNCH_LABELS_META, NO_INSTANCE_REASONS, instanceConfig, launcherConfig, ownInstanceMode, steamConfig, withRoot, withUserTempDirs } from './lib/instance.js';
 import { LAUNCH_REFUSED, PROFILE_ENV, preflightSteamLaunch, prepareSteamLaunch, r2modmanProfileRoots, withdrawWrapperArgs } from './lib/steam-launch.js';
@@ -1776,11 +1776,6 @@ const POLL_DEFAULT_INTERVAL_MS = 3000;
 const POLL_MIN_INTERVAL_MS = 250;
 const POLL_PING_TIMEOUT_MS = 6000;
 const POLL_PING_FLOOR_MS = 2000;
-// The game's own startup scenes (Startup, the intros, a mod's go-to-level load through LoadingScreen) each load the next, destroying every object not marked DontDestroyOnLoad
-const SCENE_LOAD_PENDING_CODE = `var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-if (global::Utility.SceneLoader.IsSceneLoading) return "a scene load is under way (scene " + scene + ")";
-switch (scene) { case "Startup": case "Intro": case "24BitIntro": case "LoadingScreen": return "the game is still on its " + scene + " scene"; }
-return null;`;
 // The mod writes a new token each time its server starts, so a token's digest names one run of that server
 const settledGames = new Set();
 const SETTLE_FREE_TOOLS = new Set(['ping', 'game_state', 'read_log', 'wait_for_game', 'launch_game']);
@@ -1803,7 +1798,7 @@ unityClient.beforeSend = () => {
       const left = launchTiming.settleWaitMs - (Date.now() - started);
       if (pending !== null && left < POLL_MIN_INTERVAL_MS) throw unsettled(pending);
       try {
-        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
+        const read = await unityClient.sendCommand("execute_code", { code: scenePendingCode() }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
         pending = read?.success === false ? String(read.error ?? "the read of the game's scene loads failed")
           : typeof read?.result === "string" ? read.result : null;
       } catch (err) {
@@ -2100,7 +2095,7 @@ async function waitForLauncherExit(watcher, deadline, signal = null) {
   return exited;
 }
 
-export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null, { launchedPort = null, launchedPortUntil = Infinity, signal = null, pendingLaunch = null, settled = false } = {}) {
+export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null, { launchedPort = null, launchedPortUntil = Infinity, signal = null, pendingLaunch = null, settled = false, menu = null } = {}) {
   const { budgetMs: budget, intervalMs: interval } = resolvePollBudget(timeoutMs, intervalMs);
 
   const startTime = Date.now();
@@ -2150,7 +2145,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
         lastStage = "settle";
         const left = attemptEnd - Date.now();
         if (left <= 0) throw new Error("the wait ran out before the game's scene loads could be read");
-        const read = await unityClient.sendCommand("execute_code", { code: SCENE_LOAD_PENDING_CODE }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
+        const read = await unityClient.sendCommand("execute_code", { code: scenePendingCode({ settled: true, menu }) }, POLL_PING_TIMEOUT_MS, { budgetMs: left });
         if (read?.success === false) throw new Error(String(read.error ?? "the read of the game's scene loads failed"));
         if (typeof read?.result === "string") throw new Error(read.result);
         if (unityClient.tokenDigest !== null) settledGames.add(unityClient.tokenDigest);
@@ -2251,7 +2246,7 @@ export async function pollUntilResponsive(timeoutMs, intervalMs, watcher = null,
     return {
       success: false,
       state: "unsettled",
-      message: `The game answers, but its scene loads had not settled ${tail}: ${lastError}`,
+      message: `The game answers, but was not ready ${tail}: ${lastError}`,
       lastError,
       attempts,
       elapsed,
@@ -3824,7 +3819,7 @@ async function callTool(request, signal) {
 
       case "wait_for_game": {
         refuseWhileInFlight('wait for the game');
-        const poll = await pollUntilResponsive((args.timeout ?? 60) * 1000, (args.interval ?? 3) * 1000, null, { signal, settled: true });
+        const poll = await pollUntilResponsive((args.timeout ?? 60) * 1000, (args.interval ?? 3) * 1000, null, { signal, settled: true, menu: args.menu });
         result = poll.success
           ? { success: true, message: poll.message }
           : { success: false, state: poll.state, message: poll.message, lastError: poll.lastError, attempts: poll.attempts };

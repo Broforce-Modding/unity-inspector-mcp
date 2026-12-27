@@ -18,6 +18,7 @@ const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'remote-capture-'));
 const { handleToolCall, resetTargetResolution, setLaunchResolver, shutdownServer, unityClient } = await import('../index.js');
 const { DEFAULT_TIMEOUT_MS, SCRIPT_NAME } = await import('../lib/animation-capture.js');
 const { setKillSignaler, setProcReader } = await import('../lib/game-process.js');
+const { scenePendingCode } = await import('../lib/unity-client.js');
 
 const LOCAL_GAME = { 4242: { ...FAKE_GAME, cwd: '/home/player/Broforce', startTicks: 100 } };
 
@@ -74,7 +75,7 @@ test('a server shut down during a remote level sweep unloads the capture script 
         return reply(socket, request.id, { success: true, resultSet: true, result: '' });
       }
       return answerProbe(request, socket)
-        || reply(socket, request.id, { success: true, resultSet: true, result: request.params.code.includes('SceneLoader.IsSceneLoading') ? null : slot.answer(request.params.code) });
+        || reply(socket, request.id, { success: true, resultSet: true, result: request.params.code === scenePendingCode() ? null : slot.answer(request.params.code) });
     },
     game_state: LIVE,
     execute_script: (request, socket) => {

@@ -40,19 +40,9 @@
       }
     },
     {
-      "command": "execute_code",
+      "command": "wait_for_game",
       "params": {
-        "code": "var sc = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;\nif (sc == \"LoadingScreen\") return \"waiting: loading\";\nvar fd = Fader.instance;\nif (fd != null && (fd.fading || fd.fadingBlack || fd.fadingHorizontalSwipe)) return \"waiting: \" + sc + \" is fading to another scene\";\nif (LevelSelectionController.IsCampaignScene) {\n  if (HeroController.Instance == null || Map.Instance == null || GameModeController.Instance == null) return \"waiting: the level is still being built\";\n  var wt = typeof(GameModeController).GetField(\"winTimer\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);\n  if (GameModeController.IsLevelFinished() && (float)wt.GetValue(GameModeController.Instance) < 999999f) return \"waiting: the level finished and is moving on\";\n}\nreturn \"settled in \" + sc;"
-      },
-      "until": {
-        "timeout": 90,
-        "interval": 1
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "settled in"
-        ]
+        "timeout": 90
       }
     },
     {
@@ -1112,20 +1102,9 @@
       }
     },
     {
-      "command": "execute_code",
+      "command": "wait_for_game",
       "params": {
-        "code": "var m = UnityEngine.Object.FindObjectOfType<MainMenu>();\nreturn m == null ? \"no main menu\" : \"main menu active=\" + m.MenuActive + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
-      },
-      "until": {
-        "timeout": 60,
-        "interval": 0.1
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "main menu active=True",
-          "menu input ready=True"
-        ]
+        "menu": "MainMenu"
       }
     },
     {
@@ -1138,20 +1117,10 @@
       }
     },
     {
-      "command": "execute_code",
+      "command": "wait_for_game",
       "params": {
-        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nvar s = SaveSlotsMenu.instance;\nvar o = OnlineOrOfflineMenu.instance;\nvar bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" save slots open=\" + (s != null && (bool)typeof(SaveSlotsMenu).GetField(\"open\", bf).GetValue(s)) + \" online menu open=\" + (o != null && (bool)typeof(OnlineOrOfflineMenu).GetField(\"isOpen\", bf).GetValue(o)) + \" scene \" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + \" menu input ready=\" + (LevelSeed.LevelTime() - Menu.LastInputTime >= 0.05f);"
-      },
-      "until": {
-        "timeout": 10,
-        "interval": 0.25
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "campaign menu active=True",
-          "menu input ready=True"
-        ]
+        "menu": "WorldMapOrArcadeMenu",
+        "timeout": 10
       }
     },
     {
@@ -1164,19 +1133,10 @@
       }
     },
     {
-      "command": "execute_code",
+      "command": "wait_for_game",
       "params": {
-        "code": "var w = UnityEngine.Object.FindObjectOfType<WorldMapOrArcadeMenu>();\nvar s = SaveSlotsMenu.instance;\nvar o = OnlineOrOfflineMenu.instance;\nvar bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;\nreturn \"campaign menu active=\" + (w != null && w.MenuActive) + \" save slots open=\" + (s != null && (bool)typeof(SaveSlotsMenu).GetField(\"open\", bf).GetValue(s)) + \" online menu open=\" + (o != null && (bool)typeof(OnlineOrOfflineMenu).GetField(\"isOpen\", bf).GetValue(o)) + \" scene \" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;"
-      },
-      "until": {
-        "timeout": 10,
-        "interval": 0.25
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "save slots open=True"
-        ]
+        "menu": "SaveSlotsMenu",
+        "timeout": 10
       }
     },
     {

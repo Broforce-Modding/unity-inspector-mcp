@@ -73,7 +73,7 @@ import {
   waitForSweepable,
 } from '../lib/animation-capture.js';
 import { INCLUDE_SOURCES, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, classSource, declareOnce, includeClasses } from '../lib/script-include.js';
-import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout } from '../lib/unity-client.js';
+import { LOCKSTEP_FRAME_ALLOWANCE_MS, UnityInspectorClient, commandTimeout, scenePendingCode } from '../lib/unity-client.js';
 import { framesOf } from '../lib/lockstep.js';
 import { LIVE_SWEEP_SLOT } from '../lib/remote-files.js';
 import { CSHARP_SCRIPTS_DIR, SCRIPTS_DIR, listCSharpScripts } from '../lib/script-library.js';
@@ -4207,7 +4207,7 @@ test('a call held waiting for a new game\'s scene loads is refused once a sweep 
   let pending = 'the game is still on its LoadingScreen scene';
   let reads = 0;
   const { stub } = await toolStub(t, (request, socket) => {
-    if (request.method !== 'execute_code' || !request.params.code.includes('SceneLoader')) return false;
+    if (request.method !== 'execute_code' || request.params.code !== scenePendingCode()) return false;
     reads++;
     reply(socket, request.id, { success: true, result: pending, resultSet: true, output: '' });
     return true;
