@@ -21,6 +21,7 @@ paths:
 - A change to how a step's `save` value is stored changes `takeValues()` (`lib/compare/results.js`) with it.
 - A held wait (a held `until` or `wait_for_game` step or a held clip recording) ends only on its frame bound, a failed advance, a cancel, the game's end or a main thread that stopped answering, never on a wall-clock deadline; any other failed command of such a step is retried.
 - **A conditioned plan outside a record** (`runStep()`): its `PlanRunner` ticks only inside the server's read of `PlanRunnerHost.State`, once per `Time.frameCount`, never in a per-frame callback, and the read in the step's start frame starts the plan. Its includes are `PlanRunner` plus `conditionIncludes()` over its conditions, never `RECORDER_INCLUDES`; its `Unload()` calls `Release()`, and its advance is capped at `planBound()` frames.
+- **The bro selection**: at a run's start, at its end and in `shutdownServer()`, take the level seed's hold out before putting the recorded selection back. Record between the start's undo and `LevelSeed.Hold()`. Never overwrite a filled record slot, and clear it only once every recorded name was found.
 - **A server stop or a stuck game mid-run**: send every command of a run through `runTestScript()`'s own client, and put every claim a recording takes on the run's `claims`.
 
 ## Held frames

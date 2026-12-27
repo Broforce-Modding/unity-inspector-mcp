@@ -28,8 +28,8 @@ The set's checks fail whenever a launch logs an entry, its plays that cause erro
 | `execute-code-shapes.json` | RocketLib; BroMakerLib with Cobro; Swap Bros Mod |
 | `execute-code-errors.json` | BroMakerLib and RocketLib |
 | `scripts-lifecycle.json` | RocketLib; BroMakerLib; Swap Bros Mod |
-| `inspection.json` | Swap Bros Mod; BroMakerLib |
-| `spawning.json` | Swap Bros Mod; BroMakerLib; Utility Mod enabled with `disableEnemySpawn` on; campaign 16 |
+| `inspection.json` | BroMakerLib |
+| `spawning.json` | BroMakerLib; Utility Mod enabled with `disableEnemySpawn` on; campaign 16 |
 | `input.json` | Swap Bros Mod; BroMakerLib with Furibrosa installed; RocketLib; Utility Mod; a current save slot holding a campaign that is not IronBro; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `levels.json` | Swap Bros Mod; BroMakerLib; Utility Mod enabled with `disableEnemySpawn` on; a save slot holding a campaign that is not an IronBro run; Control Enemies Mod disabled, or its spawn-as-enemy off |
 | `library-scripts.json` | RocketLib; a vanilla bro for player 1; Control Enemies Mod disabled, or its spawn-as-enemy off |

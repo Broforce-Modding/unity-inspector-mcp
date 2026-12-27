@@ -44,7 +44,7 @@ import { isMainModule } from './lib/main-module.js';
 import { isConditionedPlan } from './lib/plan-runner.js';
 import { toolArguments, toolDefinitions } from './lib/tool-definitions.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
-import { LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, declareOnce, includeLines, sendDeclaredOnce, sendGameCode } from './lib/script-include.js';
+import { BRO_SELECTION_RESTORE_CODE, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, declareOnce, includeLines, sendDeclaredOnce, sendGameCode } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2310,7 +2310,7 @@ let activeSweep = null;
 const activeTestScripts = new Set();
 
 async function withActiveRun(script, run, { direct = false } = {}) {
-  const running = { script, direct, levelSeed: false, heldOrder: false, runClock: false, scripts: new Set(), claims: new Set(), stopping: false };
+  const running = { script, direct, levelSeed: false, broSelection: false, heldOrder: false, runClock: false, scripts: new Set(), claims: new Set(), stopping: false };
   activeTestScripts.add(running);
   holdStandby();
   try {
@@ -3265,6 +3265,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
   const sweep = activeSweep;
   const runs = [...activeTestScripts];
   const seededRuns = runs.filter((run) => run.levelSeed);
+  const swapRuns = runs.filter((run) => run.broSelection);
   const heldRuns = runs.filter((run) => run.heldOrder);
   const clockRuns = runs.filter((run) => run.runClock);
   const unloads = [...new Set(runs.flatMap((run) => [...run.scripts]))].reverse();
@@ -3281,7 +3282,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
   if (sweep) sweep.stopping = true;
   const sweepTeardown = sweep && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed || sweep.lockstep);
   const sweepRemovals = sweepTeardown && (sweep.claim || sweep.scriptName || sweep.spawnSeed || sweep.levelSeed);
-  const runTeardown = unloads.length > 0 || claims.length > 0 || seededRuns.length > 0 || heldRuns.length > 0 || clockRuns.length > 0;
+  const runTeardown = unloads.length > 0 || claims.length > 0 || seededRuns.length > 0 || swapRuns.length > 0 || heldRuns.length > 0 || clockRuns.length > 0;
   if (sweepTeardown || runTeardown) {
     const speed = sweep?.restoreSpeed > 0 ? sweep.restoreSpeed : 1;
     const fates = new Map();
@@ -3322,6 +3323,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
           ...(heldRuns.length > 0 ? [guarded('"the order gate"', OPAQUE_ORDER_LET_CODE)] : []),
           ...(clockRuns.length > 0 ? [guarded('"the held real clock"', LEVEL_SEED_RUN_CLOCK_END)] : []),
           ...(seededRuns.length > 0 ? [guarded('"the level seeding"', LEVEL_SEED_UNHOOK_CODE)] : []),
+          ...(swapRuns.length > 0 ? [guarded('"the bro selection"', BRO_SELECTION_RESTORE_CODE)] : []),
         ]);
       }
     })();
@@ -3365,7 +3367,7 @@ export async function shutdownServer(signal, { exit = (code) => process.exit(cod
         if (seededRuns.length > 0 && (fate !== 'answered' || left.includes('the level seeding'))) {
           console.error(levelSeedLeft(`teardown of test script ${seededRuns.map((run) => run.script).join(', ')}`));
         }
-        if (left !== '' && (unloads.length > 0 || claims.length > 0 || heldRuns.length > 0 || clockRuns.length > 0)) {
+        if (left !== '' && (unloads.length > 0 || claims.length > 0 || swapRuns.length > 0 || heldRuns.length > 0 || clockRuns.length > 0)) {
           console.error(
             `The teardown of test script ${runNames} did not take all of the run out of the game: ${left}.` +
             (unloads.length > 0 ? ` Unload whichever of ${unloads.join(', ')} unload_script still lists.` : '')

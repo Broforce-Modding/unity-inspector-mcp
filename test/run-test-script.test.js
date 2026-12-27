@@ -37,7 +37,7 @@ const { REPLY_MAX_CHARS, RESULTS_SESSION_IDLE_MS, TEST_RESULTS_KEEP, compactRepl
 const { recorderSource } = await import('../lib/clip-recording.js');
 const { testResultsDir } = await import('../lib/session-stores.js');
 const {
-  LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_RUN_CLOCK_END_CODE, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
+  BRO_SELECTION_RECORD_CODE, BRO_SELECTION_RESTORE_CODE, LEVEL_SEED_RESIDENT_SLOT, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_RUN_CLOCK_END_CODE, LEVEL_SEED_SLICE_CODE, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, STALE_INCLUDE_MARK, classSource, opaqueOrderHold,
 } = await import('../lib/script-include.js');
 const { isLevelSeedHold, isOrderHold, isRunClockHold } = await import('./support/declared.js');
 
@@ -573,7 +573,8 @@ test('a run naming LevelSeed turns its level seeding off after its cleanup, whet
 });
 
 const seedLine = (r) => (r.method !== 'execute_code' ? r.method
-  : isLevelSeedHold(r.params.code) ? 'hold' : r.params.code === LEVEL_SEED_SLICE_CODE ? 'slice' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook' : 'execute_code');
+  : isLevelSeedHold(r.params.code) ? 'hold' : r.params.code === LEVEL_SEED_SLICE_CODE ? 'slice' : r.params.code === LEVEL_SEED_UNHOOK_CODE ? 'unhook'
+    : r.params.code.startsWith(LEVEL_SEED_UNHOOK_CODE) ? 'undo' : 'execute_code');
 
 test('a run naming LevelSeed holds the run-start state before its first step; a run never naming it sends no hold', async (t) => {
   startRecording();
@@ -583,13 +584,52 @@ test('a run naming LevelSeed holds the run-start state before its first step; a 
     cleanup: [{ command: 'list_campaigns' }],
   }), client, { isRunning: async () => true });
   assert.equal(run.passed, true, JSON.stringify(run));
-  assert.deepEqual(requests.map(seedLine), ['hold', 'slice', 'ping', 'execute_code', 'execute_code', 'go_to_level', 'list_campaigns', 'unhook']);
+  assert.deepEqual(requests.map(seedLine), ['undo', 'hold', 'slice', 'ping', 'execute_code', 'execute_code', 'go_to_level', 'list_campaigns', 'unhook']);
 
   startRecording();
   const plain = await runTestScript(await writeScript(t, { steps: [{ command: 'ping' }], cleanup: [{ command: 'list_campaigns' }] }), client, { isRunning: async () => true });
   assert.equal(plain.passed, true);
   assert.deepEqual(requests.map(seedLine), ['ping', 'list_campaigns']);
 });
+
+for (const [from, leftHold] of [['a clean game', null], ["a game a killed seeded run's hold is still in", 'Brommando']]) {
+  test(`a seeded run with a swap_bro step from ${from} starts as Rambro and leaves the bro selection as the user had it`, async (t) => {
+    const kept = answer;
+    t.after(() => { answer = kept; });
+    const user = { bro: 'Brommando', alwaysChosen: false };
+    const game = { ...(leftHold ? { bro: 'Cobro', alwaysChosen: true } : user), hold: leftHold, record: leftHold ? user : null };
+    const order = [];
+    const parts = {
+      'level seed out': [LEVEL_SEED_UNHOOK_CODE, () => { Object.assign(game, { bro: game.hold ?? game.bro, hold: null }); }],
+      restore: [BRO_SELECTION_RESTORE_CODE, () => { Object.assign(game, game.record, { record: null }); }],
+      record: [BRO_SELECTION_RECORD_CODE, () => { game.record = { bro: game.bro, alwaysChosen: game.alwaysChosen }; }],
+    };
+    answer = (request, socket) => {
+      const code = request.params?.code ?? '';
+      const found = Object.entries(parts).map(([part, [text, run]]) => ({ part, run, at: code.indexOf(text) })).filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at);
+      for (const { part, run } of found) {
+        order.push(part);
+        run();
+      }
+      if (isLevelSeedHold(code)) {
+        order.push('hold');
+        if (game.hold === null) Object.assign(game, { hold: game.bro, bro: 'Rambro' });
+      }
+      if (request.method === 'swap_bro') {
+        order.push(`swap from ${game.bro}`);
+        Object.assign(game, { bro: request.params.broName, alwaysChosen: true });
+      }
+      if (request.method === 'list_campaigns') order.push('cleanup');
+      reply(socket, request.id, { success: true });
+    };
+    await runTestScript(await writeScript(t, {
+      steps: [{ command: 'swap_bro', params: { broName: 'Cobro' } }, ...SEED_STEPS],
+      cleanup: [{ command: 'list_campaigns' }],
+    }), client, { isRunning: async () => true });
+    assert.deepEqual(order, ['level seed out', 'restore', 'record', 'hold', 'swap from Rambro', 'cleanup', 'level seed out', 'restore']);
+    assert.deepEqual(game, { ...user, hold: null, record: null });
+  });
+}
 
 test('conditioned plans and waitFor steps send one script per kind and include set, its name and source the same every time, and unload it only after a step that did not end', async (t) => {
   const kept = answer;
@@ -993,7 +1033,7 @@ test('a client declares each include once per game: a later run\'s pre-run check
   t.after(() => fresh.disconnect());
   t.after(() => { answer = (request, socket) => reply(socket, request.id, { success: true }); });
   const script = await writeScript(t, { steps: [SEED_STEPS[0], ...[1, 2].map(() => ({ read: [{ name: 'dt', of: 'type:UnityEngine.Time', path: 'fixedDeltaTime' }] }))] });
-  const forms = () => requests.filter((r) => r.method === 'execute_code' && r.params.code !== LEVEL_SEED_SLICE_CODE && r.params.code !== LEVEL_SEED_UNHOOK_CODE)
+  const forms = () => requests.filter((r) => r.method === 'execute_code' && r.params.code !== LEVEL_SEED_SLICE_CODE && !r.params.code.includes(LEVEL_SEED_UNHOOK_CODE))
     .map(({ params: { code } }) => [...[...code.matchAll(/^public class (\w+)\n/gm)].map((m) => `+${m[1]}`), ...[...code.matchAll(/(\w+)\.SourceHash != "/g)].map((m) => `?${m[1]}`)].join(' '));
   let miss = () => null;
   const run = async (what) => {
@@ -1044,7 +1084,7 @@ test('a hold that fails runs no step, then runs the cleanup and removes the hook
   assert.equal(run.passed, false);
   assert.equal(run.error, 'No step was run, since the level seed could not hold the game\'s state at the run\'s start: CS0117: no selGridInt');
   assert.equal(run.completedSteps, 0);
-  assert.deepEqual(requests.map(seedLine), ['hold', 'list_campaigns', 'unhook']);
+  assert.deepEqual(requests.map(seedLine), ['undo', 'hold', 'list_campaigns', 'unhook']);
 });
 
 // The mod runs one command at a time on its main thread, whichever connection sent it; a closed connection's execute_code runs only with runToEnd

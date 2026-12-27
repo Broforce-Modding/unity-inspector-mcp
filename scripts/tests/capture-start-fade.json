@@ -1,36 +1,12 @@
 {
   "name": "capture loaded during a level's start fade",
-  "description": "Loads the capture script capture_animations loads, taken from the server's own source as a sweep sends it, with execute_script on the frame go_to_level answers, while the level's own opening fade still covers the screen, and sweeps the idle state of player 0's Rambro into a folder of its own once its done sentinel lands. The step before the load reads the Fader active over a released bro on that same frame, and the step after the sweep reads its capture.json for a frame whose renderers drew no pixel into the crop and for a state swept with cells. It sets Rambro as player 0's next spawn through Swap Bros Mod before the load, recording Swap Bros Mod's selection and alwaysChosen first and putting them back. Held in lockstep; ends, and cleans up, by unloading the script, putting the selection back, removing its folder and reloading campaign 0 level 2.",
+  "description": "Loads the capture script capture_animations loads, taken from the server's own source as a sweep sends it, with execute_script on the frame go_to_level answers, while the level's own opening fade still covers the screen, and sweeps the idle state of player 0's Rambro into a folder of its own once its done sentinel lands. The step before the load reads the Fader active over a released bro on that same frame, and the step after the sweep reads its capture.json for a frame whose renderers drew no pixel into the crop and for a state swept with cells. It sets Rambro as player 0's next spawn through Swap Bros Mod before the load. Held in lockstep; ends, and cleans up, by unloading the script, removing its folder and reloading campaign 0 level 2.",
   "hold": true,
   "steps": [
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
     {
       "command": "wait_for_game",
       "params": {
         "timeout": 90
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nif (main == null) return \"Swap Bros Mod is not loaded\";\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nbool always = (bool)HarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").GetValue(set);\nd.SetData(\"uimtest.captureFadeSelection\", new object[] { selection.Clone(), always });\nreturn \"recorded the selection \" + string.Join(\",\", selection.Select(i => i.ToString()).ToArray()) + \", alwaysChosen \" + always;"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "recorded the selection"
-        ]
       }
     },
     {
@@ -139,18 +115,6 @@
     {
       "command": "execute_code",
       "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
         "code": "var dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), \"capture-start-fade-\" + System.Diagnostics.Process.GetCurrentProcess().Id);\nif (System.IO.Directory.Exists(dir)) System.IO.Directory.Delete(dir, true);\nreturn \"removed\";"
       },
       "expect": {
@@ -172,18 +136,6 @@
     }
   ],
   "cleanup": [
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.captureFadeSelection\") as object[];\nd.SetData(\"uimtest.captureFadeSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy((int[])kept[0], selection, selection.Length);\nHarmonyLib.AccessTools.Field(set.GetType(), \"alwaysChosen\").SetValue(set, kept[1]);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
     {
       "command": "unload_script",
       "params": {

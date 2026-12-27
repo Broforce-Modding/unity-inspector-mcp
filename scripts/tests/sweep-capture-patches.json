@@ -1,36 +1,12 @@
 {
   "name": "sweep capture patches once per launch",
-  "description": "Runs the capture script capture_animations loads, taken from the server's own source as a sweep sends it, through five whole sweeps in one launch, each loaded with execute_script and unloaded with unload_script as a sweep is, each sweeping the idle and melee_knife_standing states of player 0's bro into a folder of its own once its done sentinel lands: two of Rambro, then, after a swap to Brommando, one of Brommando and one of Brommando with suppress false, then, after a swap back, one of Rambro. Harmony's replacement count (HarmonySharedState.originals) is read after each unload and once the swap back to Rambro has settled. Before Brommando's first sweep it leaves two of the resident's patches as a Main() stopped inside their Patch would: the SkipDuringSweep prefix on InvulnerabilityFlash.LateUpdate taken off and that on ReactionBubble.Update left on, each key moved from the recorded set to the in-flight one, and after that sweep it counts the capture prefixes on each. Its report gives the replacements built by the second sweep, which repeats the first's class and mode, by the sweep switching to suppress false, and by the sweep back to Rambro with suppression on, and the capture prefixes on the two interrupted methods. It records Swap Bros Mod's selection before its swaps and puts it back. Held in lockstep; opens with the campaign 0 level 2 load and ends, and cleans up, by unloading the script, putting the selection back, removing its folders and reloading the level.",
+  "description": "Runs the capture script capture_animations loads, taken from the server's own source as a sweep sends it, through five whole sweeps in one launch, each loaded with execute_script and unloaded with unload_script as a sweep is, each sweeping the idle and melee_knife_standing states of player 0's bro into a folder of its own once its done sentinel lands: two of Rambro, then, after a swap to Brommando, one of Brommando and one of Brommando with suppress false, then, after a swap back, one of Rambro. Harmony's replacement count (HarmonySharedState.originals) is read after each unload and once the swap back to Rambro has settled. Before Brommando's first sweep it leaves two of the resident's patches as a Main() stopped inside their Patch would: the SkipDuringSweep prefix on InvulnerabilityFlash.LateUpdate taken off and that on ReactionBubble.Update left on, each key moved from the recorded set to the in-flight one, and after that sweep it counts the capture prefixes on each. Its report gives the replacements built by the second sweep, which repeats the first's class and mode, by the sweep switching to suppress false, and by the sweep back to Rambro with suppression on, and the capture prefixes on the two interrupted methods. Held in lockstep; opens with the campaign 0 level 2 load and ends, and cleans up, by unloading the script, removing its folders and reloading the level.",
   "hold": true,
   "steps": [
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
     {
       "command": "wait_for_game",
       "params": {
         "timeout": 90
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nif (main == null) return \"recorded no selection: Swap Bros Mod is not loaded\";\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nd.SetData(\"uimtest.sweepPinSelection\", selection.Clone());\nreturn \"recorded the selection \" + string.Join(\",\", selection.Select(i => i.ToString()).ToArray());"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "recorded"
-        ]
       }
     },
     {
@@ -466,18 +442,6 @@
       }
     },
     {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
-    {
       "command": "go_to_level",
       "params": {
         "campaignIndex": 0,
@@ -489,18 +453,6 @@
     }
   ],
   "cleanup": [
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var d = System.AppDomain.CurrentDomain;\nvar kept = d.GetData(\"uimtest.sweepPinSelection\") as int[];\nd.SetData(\"uimtest.sweepPinSelection\", null);\nif (kept == null) return \"restored nothing\";\nSystem.Type main = null;\nforeach (var a in d.GetAssemblies()) if (main == null && !(a is System.Reflection.Emit.AssemblyBuilder)) main = a.GetType(\"Swap_Bros_Mod.Main\", false);\nvar set = HarmonyLib.AccessTools.Field(main, \"settings\").GetValue(null);\nvar selection = (int[])HarmonyLib.AccessTools.Field(set.GetType(), \"selGridInt\").GetValue(set);\nSystem.Array.Copy(kept, selection, kept.Length);\nreturn \"restored the selection\";"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "restored"
-        ]
-      }
-    },
     {
       "command": "unload_script",
       "params": {

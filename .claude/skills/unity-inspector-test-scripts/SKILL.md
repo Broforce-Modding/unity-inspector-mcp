@@ -31,7 +31,7 @@ Read the script format and every field in [references/script-format.md](referenc
    - Make every poll's timeout at least 10 s.
    - Use a fixed wait only after a step whose effect no command can read back.
 6. Give every step that can fail an `expect`. In an `execute_code` step, return a fixed word on success and `expect` it with `contains`; in an `until` step, make every other return lack at least one `contains` string. A step that should fail gets `"success": false` and a `contains` naming the error. `contains` matches the result as pretty-printed JSON, a space after each key's colon, an `execute_code` result holding JSON text included, not the compact JSON a direct tool call returns.
-7. Repeat in `cleanup` every restore the steps make, the run's records included, and in a script that changes level, a reload of the level it started in. End `steps` with that same reload. Give every cleanup `unload_script` step `expect: {"notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"]}`.
+7. Repeat in `cleanup` every restore the steps make, the run's records included, and in a script that changes level, a reload of the level it started in. End `steps` with that same reload. A run with a `swap_bro` step puts Swap Bros Mod's selection, `alwaysChosen` and `ignoreCurrentUnlocked` back after `cleanup`: write no record or restore of them. Give every cleanup `unload_script` step `expect: {"notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"]}`.
 8. Set `continueOnFailure: true` only when the steps are independent checks and every failure should be listed.
 
 ## Writing a check
