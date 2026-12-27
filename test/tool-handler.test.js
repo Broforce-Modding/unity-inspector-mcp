@@ -4,13 +4,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 import { startStubServer, reply } from './support/stub-server.js';
 import { cancelAtEnd, until } from './support/until.js';
 import { CSHARP_SCRIPTS_DIR, validateTestScriptSteps } from '../lib/script-library.js';
 import { wslMountRoot } from '../lib/unity-client.js';
 import { BACKDROP_SOURCE_PATH } from '../lib/backdrop.js';
-import { classSource, declareOnce } from '../lib/script-include.js';
+import { LEVEL_SEED_RESTORE_SLOT, LEVEL_SEED_SLICE_CODE, classSource, declareOnce } from '../lib/script-include.js';
 
 const requests = [];
 const answers = new Map();
@@ -21,13 +23,17 @@ const stub = await startStubServer((request, socket) => {
     socket.destroy();
     return;
   }
+  if (typeof answer === 'function') {
+    answer(request, socket);
+    return;
+  }
   reply(socket, request.id, answer ?? { success: true, method: request.method });
 });
 
 // The module-level client reads the port once at import, so the stub has to be listening before index.js loads
 process.env.UNITY_INSPECTOR_PORT = String(stub.port);
 
-const { handleToolCall, unityClient } = await import('../index.js');
+const { configureLaunchTiming, handleToolCall, unityClient } = await import('../index.js');
 const { toolArguments } = await import('../lib/tool-definitions.js');
 
 after(() => stub.close());
@@ -683,6 +689,62 @@ test('execute_code sends the code byte for byte', async () => {
   assert.deepEqual(lastRequest('execute_code').params, { code });
 });
 
+test('execute_code declares the classes its include lines name once, then sends the code as given', async (t) => {
+  t.after(() => answers.delete('execute_code'));
+  const sent = async (code) => {
+    const before = requests.length;
+    const response = await call('execute_code', { code });
+    return { response, codes: requests.slice(before).filter((r) => r.method === 'execute_code').map((r) => r.params.code) };
+  };
+  const seed = declareOnce(['LevelSeed'], '');
+  const code = '// #include LevelSeed\nreturn LevelSeed.LevelTime();';
+  assert.deepEqual((await sent(code)).codes, [seed.full, code]);
+  assert.deepEqual((await sent(code)).codes, [seed.code(new Set()), code], 'a later call only checks the class is still there');
+
+  const slice = declareOnce(['LevelSeed'], `\n${LEVEL_SEED_SLICE_CODE}`).code(new Set());
+  let slices = 0;
+  answers.set('execute_code', (request, socket) => {
+    const step = request.params.code === slice ? { done: ++slices === 2, stage: 'WalkAssemblies', progress: slices } : null;
+    reply(socket, request.id, { success: true, result: step && JSON.stringify(step) });
+  });
+  assert.deepEqual((await sent('LevelSeed.Set(7);')).codes, [slice, slice, 'LevelSeed.Set(7);'], 'the seed is installed in slices before the code sets it');
+
+  const unknown = await sent('// #include Nope\nreturn 1;');
+  assert.match(textOf(unknown.response), /The script includes "Nope", which is not one of PlainBackdrop, /);
+  assert.deepEqual(unknown.codes, []);
+});
+
+test('execute_code names the included class that does not compile and says the code was not run', async (t) => {
+  t.after(() => answers.delete('execute_code'));
+  const code = '// #include OpaqueOrder\n// #include SceneCrop\nreturn 1;';
+  const refusal = async (error) => {
+    answers.set('execute_code', (request, socket) => reply(socket, request.id, { success: false, error: error(request.params.code.split('\n')), stackTrace: null }));
+    const before = requests.length;
+    const text = textOf(await call('execute_code', { code }));
+    assert.ok(requests.slice(before).every((r) => r.params.code !== code), 'the code is not sent once a class is refused');
+    return JSON.parse(text).error;
+  };
+  const missing = (lines) => `[as declarations] (${lines.indexOf('public class SceneCrop') + 145},48): error CS0103: The name \`PlainBackdrop' does not exist in the current context`;
+  assert.match(await refusal(missing), /^The code was not run, since the game could not declare SceneCrop from its include lines: \[as declarations\] \(\d+,48\): error CS0103: The name `PlainBackdrop'/);
+  assert.match(await refusal(() => 'the main thread did not answer'), /^The code was not run, since the game could not declare OpaqueOrder, SceneCrop from its include lines: the main thread/);
+});
+
+test('a script file\'s include lines reach the game as the classes they name, from execute_script and from a step', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'uim-include-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'crops.cs');
+  await fs.writeFile(file, 'public static class Crops\n{\n    public static void Main() { }\n    // #include SceneCrop\n}\n');
+  const expanded = `public static class Crops\n{\n    public static void Main() { }\n${classSource('SceneCrop')}\n}\n`;
+
+  await call('execute_script', { path: file });
+  assert.equal(lastRequest('execute_script').params.source, expanded);
+
+  const script = path.join(dir, 'crops.json');
+  await fs.writeFile(script, JSON.stringify({ name: 'crops', steps: [{ command: 'execute_script', params: { path: file, compileOnly: true } }] }));
+  await call('run_test_script', { script });
+  assert.equal(lastRequest('compile_script').params.source, expanded);
+});
+
 test('execute_script sends the source and its name, never the path, with compileOnly too', async () => {
   const executed = await call('execute_script', { path: 'watch-field' });
   assert.ok(!executed.isError, textOf(executed));
@@ -1099,5 +1161,70 @@ test('a step refuses detail, since a step always gets the game\'s full reply', (
     assert.deepEqual(validateTestScriptSteps([{ command, params: { detail: true } }], { toolArguments: toolArguments() }), [
       'step 1: a step always gets the game\'s full reply, so its params take no "detail"',
     ]);
+  }
+});
+
+test('a slow call with a progress token sends progress until its reply', { timeout: 20000 }, async (t) => {
+  const { progressMs } = configureLaunchTiming();
+  configureLaunchTiming({ progressMs: 20 });
+  t.after(() => {
+    configureLaunchTiming({ progressMs });
+    answers.delete('ping');
+  });
+  let answerPing;
+  answers.set('ping', (request, socket) => { answerPing = () => reply(socket, request.id, { success: true }); });
+  const sent = [];
+  const sendNotification = async (notification) => {
+    sent.push(notification);
+    throw new Error('the client is gone');
+  };
+  const slow = cancelAtEnd(t, (signal) => handleToolCall({ params: { name: 'ping', arguments: {} } }, { signal, _meta: { progressToken: 7 }, sendNotification }));
+  await until(() => answerPing && sent.length >= 2, t, slow);
+  answerPing();
+  await slow;
+  const count = sent.length;
+  assert.deepEqual(sent, sent.map((_, i) => ({ method: 'notifications/progress', params: { progressToken: 7, progress: i + 1 } })));
+  await new Promise((resolve) => { setTimeout(resolve, 200); });
+  assert.equal(sent.length, count, 'none after the reply');
+});
+
+test('every reply to code that sets a level seed says how to let it go, failed or not', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'uim-seed-note-'));
+  t.after(async () => {
+    answers.delete('execute_code');
+    answers.delete('execute_script');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const seeds = path.join(dir, 'seeds.cs');
+  await fs.writeFile(seeds, 'public static class Seeds\n{\n    public static void Main() { LevelSeed.Set(5); }\n    // #include LevelSeed\n}\n');
+  const token = path.join(dir, 'token');
+  await fs.writeFile(token, 'token');
+  const fromShell = async () => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../run-script.js', import.meta.url)), '--port', String(stub.port), '--token-file', token, seeds], { signal: t.signal });
+    let printed = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { printed += data; });
+    await new Promise((resolve, reject) => { child.once('error', reject).once('close', resolve); });
+    return printed;
+  };
+  const ways = {
+    execute_code: async () => textOf(await call('execute_code', { code: 'LevelSeed.Set(7);' })),
+    execute_script: async () => textOf(await call('execute_script', { path: seeds })),
+    'run-script.js': fromShell,
+  };
+  const outcomes = {
+    ran: (request, socket) => reply(socket, request.id, { success: true, result: null }),
+    threw: (request, socket) => reply(socket, request.id, { success: false, error: 'it threw' }),
+    lost: (request, socket) => socket.destroy(),
+  };
+
+  for (const [outcome, answer] of Object.entries(outcomes)) {
+    answers.set('execute_code', (request, socket) => {
+      if (request.params.code.includes(LEVEL_SEED_SLICE_CODE)) reply(socket, request.id, { success: true, result: JSON.stringify({ done: true, stage: 'done', progress: 1 }) });
+      else answer(request, socket);
+    });
+    answers.set('execute_script', answer);
+    for (const [way, send] of Object.entries(ways)) {
+      assert.ok((await send()).includes(LEVEL_SEED_RESTORE_SLOT), `${way}, ${outcome}`);
+    }
   }
 });

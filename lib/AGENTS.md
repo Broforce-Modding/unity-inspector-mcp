@@ -17,7 +17,7 @@
 
 - Where two modules import each other, read the other's exports only inside a function.
 - **A C# include is one `lib/includes/<Name>.cs`**, a class body, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source declares no enum and no generic type, and nests no other include.
-- **Declared once**: send each include the server itself puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each `execute_code` step whose code is only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement.
+- **Declared once**: send each include the server puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each in a direct `execute_code` or a step of only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement.
 
 ## Game-side patches
 

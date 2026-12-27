@@ -2,6 +2,7 @@
 import path from 'path';
 import { parseArgs } from 'util';
 
+import { sendGameCode } from './lib/script-include.js';
 import { readScriptSource } from './lib/script-library.js';
 import {
   COMMAND_FAILED,
@@ -170,7 +171,7 @@ async function main(argv) {
   });
   const timing = () => `Connected ${connectedAt} ms after the client started; the reply arrived at ${sinceStart()} ms`;
   try {
-    const result = await client.sendCommand(command.method, command.params);
+    const result = await sendGameCode(client, command);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     log(timing());
     return result?.success === true ? EXIT_RAN : EXIT_FAILED;

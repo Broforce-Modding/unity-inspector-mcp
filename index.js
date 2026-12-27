@@ -43,7 +43,7 @@ import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/sess
 import { isMainModule } from './lib/main-module.js';
 import { toolArguments, toolDefinitions } from './lib/tool-definitions.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
-import { LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, sendDeclaredOnce } from './lib/script-include.js';
+import { LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, declareOnce, includeLines, sendDeclaredOnce, sendGameCode } from './lib/script-include.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -307,6 +307,7 @@ const launchTiming = {
   instanceBudgetMs: INSTANCE_LAUNCH_POLL_TIMEOUT_MS,
   argsHelpGraceMs: 1500,
   launchOutputMs: 2000,
+  progressMs: 60000,
 };
 
 export function configureLaunchTiming(overrides = {}) {
@@ -3570,12 +3571,21 @@ export function staleCodeNotice(changed, { isError = false } = {}) {
   return `${stale}${advice}${targetMoves ? " A restart puts the target back on this session's default." : ''}`;
 }
 
-export async function handleToolCall(request, { signal = null } = {}) {
+export async function handleToolCall(request, { signal = null, _meta, sendNotification } = {}) {
   const gate = SETTLE_FREE_TOOLS.has(request.params.name) ? null : { signal, done: false, name: request.params.name, args: request.params.arguments ?? {} };
-  const reply = await unityClient.runCall(signal, () => settleGates.run(gate, () => callTool(request, signal)));
-  const changed = changedSince(SERVER_CODE_FILES, performance.timeOrigin);
-  if (changed.length === 0) return reply;
-  return { ...reply, content: [...reply.content, { type: "text", text: staleCodeNotice(changed, reply) }] };
+  const progressToken = _meta?.progressToken;
+  let progress = 0;
+  const beat = progressToken === undefined ? null : setInterval(() => {
+    sendNotification({ method: 'notifications/progress', params: { progressToken, progress: ++progress } }).catch(() => {});
+  }, launchTiming.progressMs);
+  try {
+    const reply = await unityClient.runCall(signal, () => settleGates.run(gate, () => callTool(request, signal)));
+    const changed = changedSince(SERVER_CODE_FILES, performance.timeOrigin);
+    if (changed.length === 0) return reply;
+    return { ...reply, content: [...reply.content, { type: "text", text: staleCodeNotice(changed, reply) }] };
+  } finally {
+    clearInterval(beat);
+  }
 }
 
 async function callTool(request, signal) {
@@ -3666,14 +3676,25 @@ async function callTool(request, signal) {
         break;
       }
 
-      case "execute_code":
+      case "execute_code": {
         if (!args.code) {
           throw new Error("Code is required");
         }
-        result = await unityClient.sendCommand("execute_code", {
-          code: args.code,
-        });
+        const included = [...includeLines(args.code).keys()];
+        if (included.length > 0) {
+          const classes = declareOnce(included, '');
+          result = await sendDeclaredOnce(unityClient, classes);
+          if (result?.success === false) {
+            const lines = classes.full.split('\n');
+            const failed = new Set([...String(result.error).matchAll(/\((\d+),\d+\): error CS/g)]
+              .map(([, row]) => included.findLast((name) => lines.indexOf(`public class ${name}`) < row)));
+            result.error = `The code was not run, since the game could not declare ${[...(failed.size > 0 ? failed : included)].join(', ')} from its include lines: ${result.error}`;
+            break;
+          }
+        }
+        result = await sendGameCode(unityClient, { method: "execute_code", params: { code: args.code } });
         break;
+      }
 
       case "modify_component":
         if ((!args.path && args.instanceId === undefined) || !args.component || !args.properties) {
@@ -3900,7 +3921,7 @@ async function callTool(request, signal) {
           origin: scriptData.origin,
           compileOnly: args.compileOnly,
         });
-        result = await unityClient.sendCommand(script.method, script.params);
+        result = await sendGameCode(unityClient, script);
         break;
       }
 
