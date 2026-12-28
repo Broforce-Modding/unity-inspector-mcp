@@ -641,10 +641,12 @@ test('conditioned plans and waitFor steps send one script per kind and include s
   const wait = (cond) => ({ waitFor: { cond, within: 5 } });
   const steps = [plan(grounded), wait(grounded), plan(jumped, hurt), wait(jumped), plan(hurt, 'ready'), wait([hurt, 'rest']), plan(grounded, hurt, jumped), wait({ event: 'Mook.Death' }), plan('ready')];
   let holds = true;
+  let frame = 1;
   answer = (request, socket) => {
     const { method, params } = request;
+    if (method === 'lockstep' && params.action === 'advance') frame += params.frames;
     if (method === 'inspect_component') {
-      const value = { State: '{"done":true,"frame":1,"result":{"success":true}}', Verdict: JSON.stringify({ holds, frame: 1, values: {} }) }[params.memberPath];
+      const value = { State: '{"done":true,"frame":1,"result":{"success":true}}', Verdict: JSON.stringify({ holds, frame, values: {} }) }[params.memberPath];
       return reply(socket, request.id, { success: true, instanceId: 7, value });
     }
     if (method === 'execute_code' && params.code.includes('ReadPath.RootType(root[0]')) {
@@ -674,6 +676,36 @@ test('conditioned plans and waitFor steps send one script per kind and include s
   const unmet = await runTestScript(await writeScript(t, { hold: true, steps: [wait(grounded)] }), client, { isRunning: async () => true });
   assert.match(unmet.results[0].error, /still false after 5 frames/);
   assert.deepEqual(sent('unload_script').map(({ params }) => params), [{ name: waited }]);
+});
+
+test('a held wait and a conditioned plan advance many frames to a command, and end on the frame the game stops at', async (t) => {
+  const kept = answer;
+  t.after(() => { answer = kept; });
+  const met = 200;
+  let frame = 0;
+  answer = (request, socket) => {
+    const { method, params } = request;
+    if (method === 'execute_script') frame = 0;
+    if (method === 'lockstep' && params.action === 'advance') frame = Math.min(frame + params.frames, met);
+    if (method === 'inspect_component') {
+      const over = frame === met;
+      const value = { State: { done: over, frame, result: { success: true } }, Verdict: { holds: over, frame, values: { value: frame } } }[params.memberPath];
+      return reply(socket, request.id, { success: true, instanceId: 7, value: JSON.stringify(value) });
+    }
+    reply(socket, request.id, { success: true, frame });
+  };
+  const cond = { of: 'bro', path: 'health', op: '<=', value: 0 };
+  for (const step of [{ waitFor: { cond, within: 300 } }, { command: 'simulate_input', params: { sequence: [{ wait: 10000, cond }] } }]) {
+    startRecording();
+    const run = await runTestScript(await writeScript(t, { hold: true, steps: [step] }), client, { isRunning: async () => true });
+    assert.equal(run.passed, true, JSON.stringify(run.error ?? run.results));
+    if (step.waitFor) {
+      const { frames, frame: ended, values } = run.results[0].result;
+      assert.deepEqual({ frames, ended, values }, { frames: met, ended: met, values: { value: met } });
+    }
+    const commands = sent('inspect_component').length + sent('lockstep').filter(({ params }) => params.action === 'advance').length;
+    assert.ok(commands < met / 4, `${commands} commands waited ${met} frames`);
+  }
 });
 
 const DIRECT_PLAN = { sequence: [{ action: 'right', duration: 5000, cond: { of: 'bro', path: 'X', op: '>=', value: 200 } }], player: 0 };

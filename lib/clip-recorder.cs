@@ -924,6 +924,7 @@ public class ClipRecorder : MonoBehaviour
                 WriteSentinel(outDir, DoneFile, done.ToString(Newtonsoft.Json.Formatting.None));
                 LiveClaim.Hold(gameObject, claim, outDir, hold);
             }
+            else if (recorded >= total) Unity_Inspector_Mod.Lockstep.HoldWhen = () => { EndFrame(); return finished; };
         }
         catch (Exception ex)
         {
@@ -1203,6 +1204,7 @@ public class ClipRecorder : MonoBehaviour
 
     private void RestoreClockAndRandom()
     {
+        Unity_Inspector_Mod.Lockstep.HoldWhen = null;
         if (tieMove != null)
         {
             Camera.onPreCull -= tieMove;

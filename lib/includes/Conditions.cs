@@ -157,34 +157,42 @@
     {
         public Condition Condition;
         private int evaluated = -1;
+        private bool holds;
+        private string failure;
         private string verdict;
 
-        // Evaluated when first read in a frame: the server reads it in lockstep's end-of-frame hold, after every Update and LateUpdate
         public string Verdict
         {
             get
             {
-                if (evaluated != Time.frameCount)
-                {
-                    try
-                    {
-                        Evaluate();
-                    }
-                    catch (Exception ex)
-                    {
-                        // inspect_component's reply for a getter that threw keeps the exception's type and message alone
-                        throw new Exception(ex.ToString());
-                    }
-                }
+                Judge();
+                // inspect_component's reply for a getter that threw keeps the exception's type and message alone
+                if (failure != null) throw new Exception(failure);
                 return verdict;
             }
+        }
+
+        public bool Judge()
+        {
+            if (failure == null && evaluated != Time.frameCount)
+            {
+                try
+                {
+                    Evaluate();
+                }
+                catch (Exception ex)
+                {
+                    failure = ex.ToString();
+                }
+            }
+            return holds || failure != null;
         }
 
         public void Evaluate()
         {
             evaluated = Time.frameCount;
             Dictionary<string, object> state = new Dictionary<string, object>();
-            bool holds = Condition.Evaluate();
+            holds = Condition.Evaluate();
             state["frame"] = evaluated;
             state["holds"] = holds;
             state["values"] = Condition.Values;

@@ -59,8 +59,9 @@ paths:
 
 ## Conditions
 
-- Compute the verdict when `inspect_component` reads it (`ConditionWatcher.Verdict`), never in a per-frame callback.
-- A frame waited costs one `advance 1` and one read: nothing compiles or resolves per frame.
+- Judge a `waitFor`, or a conditioned plan outside a record, only in lockstep's own check at a frame's end (`Lockstep.HoldWhen`), never in a callback of the waiting object.
+- Set `HoldWhen` only while the condition does not hold, and clear it in the script's `Unload()`.
+- A `waitFor`, or a conditioned plan outside a record, sends one `advance` and one read per `advancePace()` step, never per frame, and compiles or resolves nothing per frame.
 - Every key taking a condition checks it before the run through `conditionProblems()` and `conditionResolves()` (`lib/conditions.js`) and arms it in game through `Conditions.Compile`, then `Begin()`, with the includes `conditionIncludes()` gives for it: give no key a condition check, op list or include list of its own.
 - An include `conditionIncludes()` gives joins `RECORDER_INCLUDES` in `clip-recording.js`.
 - Keep `Condition.Evaluate()` reading each part at most once per `Time.frameCount`: a second call in a frame returns the first call's verdict and `Values`.

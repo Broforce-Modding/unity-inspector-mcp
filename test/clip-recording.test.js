@@ -503,7 +503,9 @@ function frameGame({ msPerFrame = 0, doneAt = null, hang = false, pass = null } 
         if (hang) return;
         if (pass) pass(frames * msPerFrame);
         else await new Promise((resolve) => { setTimeout(resolve, frames * msPerFrame); });
-        game.frame += frames;
+        // As the mod does, an advance holds on the frame the recorder finishes
+        const left = doneAt !== null && game.recorderArgs && !game.finished ? doneAt - (game.frame - game.recorderFrame) : frames;
+        game.frame += Math.min(frames, left);
         game.replied.push(Date.now());
         if (doneAt !== null && game.recorderArgs && !game.finished && game.frame - game.recorderFrame >= doneAt) {
           game.finished = true;
@@ -519,13 +521,8 @@ const isStatusRead = (request) => request.method === 'inspect_component' && requ
 const isProgressRead = (request) => request.method === 'execute_code' && /^return ClipRecorder_[0-9a-f]+\.Progress\(\);$/.test(request.params.code);
 // The plan's first tick is the recorder's first frame end, one after it loads: a plain plan's bound is its frames, its last key-up and its drain frame
 const LONG_BOUND = 45 + 2;
-const oneFramePhase = (game) => {
-  const first = game.steps().indexOf('advance 1');
-  const last = game.seen.findLastIndex(isStatusRead);
-  return first < 0 ? [] : game.seen.slice(first, last + 1);
-};
 
-test('the record\'s frames plus the lead go in growing advances, then a longer plan a frame at a time, its status read after each, stopping on the frame done reads true', async (t) => {
+test('the record\'s frames plus the lead go in growing advances, then a longer plan\'s rest in one, stopping on the frame done reads true', async (t) => {
   clipTiming.livenessMs = 10000;
   const game = await clipGame(t, frameGame({ msPerFrame: 4, doneAt: 1 + LONG_BOUND }));
   const fired = [];
@@ -543,11 +540,9 @@ test('the record\'s frames plus the lead go in growing advances, then a longer p
   assert.deepEqual(game.seen.slice(after + 1, statusAt).map((request) => request.params), quickAdvances(30 + RECORDER_LEAD_FRAMES).map((frames) => ({ action: 'advance', frames })));
   assert.ok(isStatusRead(game.seen[statusAt]), 'the status read follows the advances');
   assert.deepEqual(fired.filter((timer) => timer.seen === statusAt && timer.replied === RECORD_ADVANCES.length), [], 'the status read waited on no timer after the last advance answered');
-  const ones = game.steps().filter((step) => step === 'advance 1').length;
-  assert.equal(ones, 1 + LONG_BOUND - (30 + RECORDER_LEAD_FRAMES), 'one frame at a time up to the frame the plan ends');
+  const rest = game.seen.slice(statusAt + 1, game.seen.findLastIndex(isStatusRead) + 1).map((request) => request.params.frames ?? request.method);
+  assert.deepEqual(rest, [LONG_BOUND - 30 + DONE_LAG_FRAMES, 'inspect_component'], 'one advance over the frames left, then one read');
   assert.equal(game.frame - game.recorderFrame, 1 + LONG_BOUND, 'the game stands on the frame done read true');
-  assert.equal(game.seen.filter(isStatusRead).length, ones + 1, 'one status read after each advance, none after done');
-  assert.deepEqual(oneFramePhase(game).map((request) => request.method).filter((method) => method !== 'lockstep' && method !== 'inspect_component'), [], 'nothing is compiled in the one-frame phase');
   assert.equal(new Set(game.statusReads).size, game.statusReads.length, 'each held frame is read once');
   assert.equal(game.seen.filter(isSentinelRead).length, 0, 'no sentinel is read on the way to done');
   assert.deepEqual(fired.filter((timer) => timer.seen > start && timer.seen <= after + 1), [], 'the advance waited on a timer after the recorder loaded');
@@ -564,29 +559,27 @@ test('a record\'s advance that answers past the target halves the next one, and 
   assert.deepEqual(sizes.slice(0, 4), [4, 2, 4, 2], 'four frames take 532ms and two take 266ms');
 });
 
-test('a done that lags the record is read after each extra frame, up to the bound less the record\'s frames plus the lag', async (t) => {
+test('a done that lags the record is read after one advance over the rest, which is the bound less the record\'s frames plus the lag', async (t) => {
   const lagging = await clipGame(t, frameGame({ doneAt: 30 + RECORDER_LEAD_FRAMES + 3 }));
   const { run } = await recordRun(t, lagging, { options: { now: () => 0 } });
   assert.equal(run.passed, true, JSON.stringify(run.results));
   const sent = lagging.steps();
   const from = sent.indexOf('execute_script') + 1;
-  const lagged = ['execute_code', ...RECORD_ADVANCES, 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component', 'advance 1', 'inspect_component'];
+  const lagged = ['execute_code', ...RECORD_ADVANCES, 'inspect_component', `advance ${DONE_LAG_FRAMES}`, 'inspect_component'];
   assert.deepEqual(sent.slice(from, from + lagged.length), lagged);
   assert.equal(sent.slice(from + lagged.length).filter((step) => step.startsWith('advance')).length, 0, 'no frame runs past done');
 
   const never = await clipGame(t, frameGame());
   const { run: stuck } = await recordRun(t, never, { options: { now: () => 0 } });
   assert.match(stuck.results[0].error, new RegExp(`the recording had not finished ${DONE_LAG_FRAMES} frames past its length, \\d+s after it started: the recorder had written 7 of 30 frames at 4\\.5 real frames a second`));
-  assert.equal(never.steps().filter((step) => step === 'advance 1').length, DONE_LAG_FRAMES, 'a plan shorter than the record waits the lag alone');
-  assert.equal(never.seen.filter(isStatusRead).length, DONE_LAG_FRAMES + 1);
+  assert.deepEqual(never.steps().filter((step) => step.startsWith('advance ')), [...RECORD_ADVANCES, `advance ${DONE_LAG_FRAMES}`], 'a plan shorter than the record waits the lag alone');
+  assert.equal(never.seen.filter(isStatusRead).length, 2);
 
   const long = await clipGame(t, frameGame());
   const { run: unfinished } = await recordRun(t, long, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }], options: { now: () => 0 } });
   assert.match(unfinished.results[0].error, new RegExp(`had not finished ${DONE_LAG_FRAMES} frames past its length`));
-  const ones = long.steps().filter((step) => step === 'advance 1').length;
-  assert.equal(ones, LONG_BOUND - 30 + DONE_LAG_FRAMES, 'a longer plan waits its bound less the record\'s frames, plus the lag, and no further');
-  assert.equal(long.seen.filter(isStatusRead).length, ones + 1);
-  assert.deepEqual(oneFramePhase(long).filter((request) => request.method === 'execute_code'), [], 'no execute_code in the one-frame phase');
+  assert.deepEqual(long.steps().filter((step) => step.startsWith('advance ')), [...RECORD_ADVANCES, `advance ${LONG_BOUND - 30 + DONE_LAG_FRAMES}`], 'a longer plan waits its bound less the record\'s frames, plus the lag, and no further');
+  assert.equal(long.seen.filter(isStatusRead).length, 2);
   assert.equal(long.seen.filter(isProgressRead).length, 2, 'Progress() is read to find the recorder and once more for the message');
 });
 
@@ -611,7 +604,7 @@ test('an advance silent past the silence window ends the wait naming the recorde
 
 test('a held recording whose frames run past the silence window finishes while its advances keep answering', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
-  const game = await clipGame(t, frameGame({ msPerFrame: 10, doneAt: 1 + LONG_BOUND + 20, pass: (ms) => t.mock.timers.tick(ms) }));
+  const game = await clipGame(t, frameGame({ msPerFrame: 6, doneAt: 1 + LONG_BOUND + 20, pass: (ms) => t.mock.timers.tick(ms) }));
   game.client.silenceWindowMs = 300;
   const { run } = await recordRun(t, game, { steps: [{ command: 'simulate_input', params: LONG_PLAN, record: { seconds: 1, box: 2 } }] });
   assert.equal(run.passed, true, JSON.stringify(run.results));
