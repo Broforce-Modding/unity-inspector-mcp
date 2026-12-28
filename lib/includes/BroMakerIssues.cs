@@ -8,7 +8,7 @@
         System.Reflection.Assembly library = null;
         foreach (System.Reflection.Assembly loaded in System.AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (loaded is System.Reflection.Emit.AssemblyBuilder) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(loaded)) continue;
             if (loaded.GetName().Name == "BroMakerLib") library = loaded;
         }
         return library;

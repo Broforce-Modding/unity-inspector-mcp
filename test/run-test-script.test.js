@@ -10,6 +10,7 @@ import { startStubServer, reply } from './support/stub-server.js';
 import { FAKE_GAME, fakeProcReader } from './support/fake-proc.js';
 import { cancelAtEnd, until } from './support/until.js';
 import { member } from './support/csharp-member.js';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 let answer = (request, socket) => reply(socket, request.id, { success: true });
 const requests = [];
@@ -1043,7 +1044,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 ${READ_STUBS}
-${classSource('ReadPath')}
+${SCRIPT_COMPILER}${classSource('ReadPath')}
 public static class Harness
 {
 ${steps.join('')}

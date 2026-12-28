@@ -37,7 +37,7 @@ paths:
 - A recorder's per-frame `find:` of a type whose constructors it patched reads its tracked set, never a scene search: keep the set's read equal to `FindObjectsOfType`, dropping destroyed, scene-less and inactive objects, in instance-id order.
 - Admit an object a loading thread constructs only through the refill on `SceneManager.sceneLoaded`, never from `Constructed`, and remove the handler in `Untrack()`. `Constructed` runs on loading threads: read or write nothing before its main-thread check.
 - Patch every constructor a tracked type declares, and while one is `LevelSeed.Inlinable` each loaded subclass's constructors down the chain; patch each constructor once (`trackedConstructors`). A type whose constructors cannot be patched keeps the per-frame scene search, logged once per record.
-- Take `FindType`'s dynamic-assembly types only from the mod's `ScriptManager.LoadedScriptAssemblies` and `ScriptCompiler.LatestEvalTypes`, through reflection.
+- Take `FindType`'s script and `execute_code` types only from the mod's `ScriptManager.LoadedScriptAssemblies` and `ScriptCompiler.LatestEvalTypes`, through reflection.
 - Keep the short-name index of the loaded types (`TypesByName()`) in the `AppDomain` slot `TypeIndexSlot`, one per `SourceHash`, which every copy of `ReadPath`, nested or declared, shares. Mark an assembly indexed only once all its types are in, and add a type only when its name's list lacks it, so a walk the run-limit stop ends resumes at that assembly. Keep `compiled` and `shapes` per copy, since their readers return the copy's own `Absent`.
 - List a file assembly's types in `ReadPath` only through the `AppDomain` slot `AssemblyTypesSlot`, one for every hash. Read only an entry's non-null types.
 

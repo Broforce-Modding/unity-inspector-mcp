@@ -198,14 +198,6 @@ test('includeClasses refuses an include line with the script\'s own code after i
     { message: 'The script has code after its "// #include PlainBackdrop" line: the include lines must close its class' });
 });
 
-test('the included sources declare no enum and no generic type', () => {
-  for (const [name, file] of Object.entries(INCLUDE_SOURCES)) {
-    const source = readFileSync(file, 'utf-8');
-    assert.doesNotMatch(source, /\benum\b/, `${name} declares no enum`);
-    assert.doesNotMatch(source, /\b(class|struct|interface|delegate)\b[^;{(\n]*</, `${name} declares no generic type`);
-  }
-});
-
 const entries = (source, name) => {
   const at = source.indexOf(`string[] ${name} = {`);
   assert.ok(at >= 0, name);

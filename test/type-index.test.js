@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { line, member } from './support/csharp-member.js';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 const { classSource } = await import('../lib/script-include.js');
 
@@ -13,7 +14,7 @@ const WALK = 'foreach (Type type in types)';
 
 // Each copy stands for one script's nested ReadPath; Cut counts its listings and throws where the harness cuts its index walk, as the run-limit stop does
 const copy = (name, source) => {
-  const index = member(source, 'private static Dictionary<string, List<Type>> TypesByName(');
+  const index = member(source, 'public static Dictionary<string, List<Type>> TypesByName(');
   assert.equal(index.split(WALK).length, 2, 'TypesByName walks each listing in one loop');
   return `public static class ${name}
 {
@@ -65,7 +66,7 @@ const CUT = `public static class Cut
 const harness = (source) => `using System;
 using System.Collections.Generic;
 using System.Linq;
-${CUT}
+${SCRIPT_COMPILER}${CUT}
 ${copy('CopyA', source)}
 ${copy('CopyB', source)}
 ${copy('CopyC', source)}
@@ -123,7 +124,7 @@ const listingCopy = (name, source) => {
 const listingHarness = (source) => `using System;
 using System.Collections.Generic;
 using System.Linq;
-${CUT}
+${SCRIPT_COMPILER}${CUT}
 ${listingCopy('CopyA', source)}
 ${listingCopy('CopyB', source)}
 public static class Harness
@@ -133,7 +134,7 @@ public static class Harness
         List<Type> types = new List<Type>();
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly)) continue;
             Type[] own;
             try { own = assembly.GetTypes(); }
             catch (System.Reflection.ReflectionTypeLoadException ex) { own = ex.Types; }

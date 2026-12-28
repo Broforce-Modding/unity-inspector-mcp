@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cecil } from './support/cecil.js';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 const { classSource } = await import('../lib/script-include.js');
 
@@ -43,7 +44,7 @@ const harness = (seed) => `using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-public static class Harness
+${SCRIPT_COMPILER}public static class Harness
 {
     private const string ValueInstancesSlot = "slot";
     private static readonly object[][] WalkVisitors = {

@@ -1665,7 +1665,7 @@
         if (split < 0) return null;
         string name = qualified.Substring(0, split);
         string assemblyName = qualified.Substring(split + 1).Trim();
-        System.Reflection.Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies().Where(each => !(each is System.Reflection.Emit.AssemblyBuilder)).ToArray();
+        System.Reflection.Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies().Where(each => !Unity_Inspector_Mod.ScriptCompiler.IsGenerated(each)).ToArray();
         // A reference through a type-forwarding facade names the facade, which Assembly.GetType does not follow
         Func<string, Type> find = typeName => loaded.Where(each => each.GetName().Name == assemblyName).Select(each => each.GetType(typeName, false)).FirstOrDefault(type => type != null)
             ?? loaded.Select(each => each.GetType(typeName, false)).FirstOrDefault(type => type != null);
@@ -1721,7 +1721,6 @@
                 List<string> files = new List<string>();
                 foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
                 {
-                    if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
                     string name = assembly.GetName().Name;
                     if (name == "mscorlib" || name.StartsWith("System", StringComparison.Ordinal) || name.StartsWith("Mono.", StringComparison.Ordinal) || name == "0Harmony" || name == "mcs") continue;
                     string file;
@@ -1803,7 +1802,7 @@
         // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
         Dictionary<System.Reflection.Assembly, Type[]> listed = AppDomain.CurrentDomain.GetData(AssemblyTypesSlot) as Dictionary<System.Reflection.Assembly, Type[]>;
         if (listed == null) AppDomain.CurrentDomain.SetData(AssemblyTypesSlot, listed = new Dictionary<System.Reflection.Assembly, Type[]>());
-        bool scripted = assembly is System.Reflection.Emit.AssemblyBuilder;
+        bool scripted = Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly);
         Type[] types;
         if (scripted || !listed.TryGetValue(assembly, out types))
         {
@@ -1830,7 +1829,7 @@
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
             // A mod is never in a script assembly, and each compile adds one
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly)) continue;
             Type type = assembly.GetType(name, false);
             if (type != null) return type;
         }

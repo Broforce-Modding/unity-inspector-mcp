@@ -774,7 +774,7 @@
         System.Reflection.Assembly library = null;
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly)) continue;
             if (assembly.GetName().Name == "BroMakerLib") library = assembly;
         }
         if (library == null) throw Fail(name, of, path, "the " + of + " root reads BroMakerLib, which is not loaded");
@@ -817,14 +817,14 @@
         return definition.FullName ?? definition.Name;
     }
 
-    private static Type FindType(string typeName, out string error)
+    public static Type FindType(string typeName, out string error)
     {
         error = null;
         List<Type> dynamicTypes = ScriptTypes();
         List<Type> matches = new List<Type>();
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly)) continue;
             Type exact = null;
             try
             {
@@ -852,46 +852,25 @@
         return null;
     }
 
-    private static List<Type> ScriptTypes()
+    public static List<Type> ScriptTypes()
     {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
         List<Type> dynamicTypes = new List<Type>();
-        IEnumerable<System.Reflection.Assembly> scripts = null;
-        try
+        Stack<Type> pending = new Stack<Type>((Type[])typeof(Unity_Inspector_Mod.ScriptCompiler).GetMethod("LatestEvalTypes", flags).Invoke(null, null));
+        while (pending.Count > 0)
         {
-            System.Reflection.MethodInfo latest = null;
-            System.Reflection.MethodInfo loaded = null;
-            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-                Type compiler = assembly.GetType("Unity_Inspector_Mod.ScriptCompiler", false);
-                Type manager = assembly.GetType("Unity_Inspector_Mod.ScriptManager", false);
-                if (compiler != null) latest = compiler.GetMethod("LatestEvalTypes", flags, null, Type.EmptyTypes, null);
-                if (manager != null) loaded = manager.GetMethod("LoadedScriptAssemblies", flags, null, new[] { typeof(string) }, null);
-            }
-            if (latest != null && loaded != null)
-            {
-                scripts = (IEnumerable<System.Reflection.Assembly>)loaded.Invoke(null, new object[] { null });
-                Stack<Type> pending = new Stack<Type>(((Type[])latest.Invoke(null, null)).Where(type => type != null));
-                while (pending.Count > 0)
-                {
-                    Type type = pending.Pop();
-                    dynamicTypes.Add(type);
-                    foreach (Type nested in type.GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)) pending.Push(nested);
-                }
-            }
+            Type type = pending.Pop();
+            dynamicTypes.Add(type);
+            foreach (Type nested in type.GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)) pending.Push(nested);
         }
-        catch (Exception)
+        foreach (System.Reflection.Assembly assembly in (List<System.Reflection.Assembly>)typeof(Unity_Inspector_Mod.ScriptManager).GetMethod("LoadedScriptAssemblies", flags).Invoke(null, new object[] { null }))
         {
-            dynamicTypes.Clear();
-            scripts = null;
+            dynamicTypes.AddRange(TypesOf(assembly).Where(type => type != null));
         }
-        if (scripts == null) scripts = AppDomain.CurrentDomain.GetAssemblies().Where(assembly => assembly is System.Reflection.Emit.AssemblyBuilder);
-        foreach (System.Reflection.Assembly assembly in scripts) dynamicTypes.AddRange(TypesOf(assembly).Where(type => type != null));
         return dynamicTypes;
     }
 
-    private static Dictionary<string, List<Type>> TypesByName()
+    public static Dictionary<string, List<Type>> TypesByName()
     {
         object[] slot = AppDomain.CurrentDomain.GetData(TypeIndexSlot) as object[];
         if (slot == null || slot.Length != 3 || slot[0] as string != SourceHash)
@@ -904,7 +883,7 @@
         Dictionary<System.Reflection.Assembly, Type[]> listed = AssemblyTypes();
         foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder || indexed.Contains(assembly)) continue;
+            if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly) || indexed.Contains(assembly)) continue;
             Type[] types;
             if (!listed.TryGetValue(assembly, out types)) listed[assembly] = types = TypesOf(assembly);
             // The run-limit stop can end the walk at any type
@@ -971,7 +950,7 @@
         }
         if (!string.IsNullOrEmpty(outer.Namespace)) name = outer.Namespace + "." + name;
         name = name.Replace("<", "").Replace(">", "");
-        if (type.Assembly is System.Reflection.Emit.AssemblyBuilder) return name;
+        if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(type.Assembly)) return name;
         string assembly;
         if (!assemblyNames.TryGetValue(type.Assembly, out assembly))
         {
@@ -1002,7 +981,7 @@
             string assemblyName = text.Substring(0, colon);
             foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (assembly is System.Reflection.Emit.AssemblyBuilder || assembly.GetName().Name != assemblyName) continue;
+                if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(assembly) || assembly.GetName().Name != assemblyName) continue;
                 try
                 {
                     Type found = assembly.GetType(typeName, false);

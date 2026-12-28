@@ -61,7 +61,6 @@ public static class MyScript
 - Unity 2017.4: no `GameObject.TryGetComponent`, `Object.FindAnyObjectByType`/`FindObjectsByType` or `Random.onUnitCircle`; use `GetComponent` plus a null check, the `FindObjectOfType`/`FindObjectsOfType` family and `Random.insideUnitCircle`.
 - Physics is 3D: `Physics`, `Collider`, `RaycastHit`, `BoxCollider`. The game and mods never use `Physics2D` or `Collider2D`, and mods never `Rigidbody2D`.
 - The game's own `Math` class hides `System.Math` and has no `Min`, `Max`, `Log` or `Abs`: use `System.Math` or `Mathf`.
-- The compiler rejects any reference to an enum a script or `execute_code` defined: use `int` constants or an enum from a mod DLL.
 - A script can name other loaded scripts' types and `execute_code`'s latest declarations; a replaced or unloaded script's types are gone.
 - `execute_code` input may open with `using` directives and type declarations before its statements; those declarations persist across calls, and are the only way its input adds a `using` or a type that outlives the call.
 - A `// #include <Class>` line in a script or `execute_code` input gives it one of the server's classes: read Include lines in `.claude/skills/unity-inspector-test-scripts/references/script-format.md` before writing one.

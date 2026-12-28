@@ -7,28 +7,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { line, member } from './support/csharp-member.js';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 const { readScriptSource } = await import('../lib/script-library.js');
 const { classSource } = await import('../lib/script-include.js');
 
-const SLOT_SCRIPTS = ['find-by-type', 'trace-method-calls', 'spawn-capture', 'dump-harmony-patches', 'scenario-level-run'];
-
-const counted = async (script, name) => {
-  const found = member((await readScriptSource(script)).source, 'static Type FindType(');
-  assert.equal(found.split('assembly.GetTypes()').length, 2, `${script}'s FindType lists types in one place`);
-  return `public static class ${name}
-{
-${found.replace(/^ {4}\w+ static Type FindType\(/m, '    public static Type FindType(').replace('assembly.GetTypes()', 'Listing.Of(assembly)')}
-}
-`;
-};
+const SLOT_SCRIPTS = ['scenario-level-run'];
 
 const readPathCopy = (source) => `public static class PathCopy
 {
 ${line(source, 'public const string SourceHash')}
 ${line(source, 'public const string TypeIndexSlot')}
 ${line(source, 'public const string AssemblyTypesSlot')}
-${member(source, 'private static Dictionary<string, List<Type>> TypesByName(')}
+${member(source, 'public static Dictionary<string, List<Type>> TypesByName(')}
 ${member(source, 'private static Dictionary<System.Reflection.Assembly, Type[]> AssemblyTypes(')}
 ${member(source, 'private static List<Type> TypesNamed(')}
 ${member(source, 'private static Type[] TypesOf(').replace('assembly.GetTypes()', 'Listing.Of(assembly)')}
@@ -46,12 +37,11 @@ ${member(source, 'static List<Type> TypesOf(').replace(/^ {4}\w+ static List<Typ
 }
 `;
 
-const harness = async () => `using System;
+const harness = () => `using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
-public static class Listing
+${SCRIPT_COMPILER}public static class Listing
 {
     public static Dictionary<Assembly, int> Counts = new Dictionary<Assembly, int>();
     public static Type[] Of(Assembly assembly)
@@ -62,8 +52,6 @@ public static class Listing
         return assembly.GetTypes();
     }
 }
-${await counted('trace-method-calls', 'TraceCopy')}
-${await counted('spawn-capture', 'SpawnCopy')}
 ${readPathCopy(classSource('ReadPath'))}
 ${levelSeedCopy(classSource('LevelSeed'))}
 public static class Harness
@@ -71,13 +59,9 @@ public static class Harness
     public static void Main(string[] args)
     {
         Assembly broken = Assembly.LoadFrom(args[0]);
-        AssemblyBuilder builder = AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName("Scripted"), AssemblyBuilderAccess.Run);
-        builder.DefineDynamicModule("Scripted").DefineType("Scripted").CreateType();
-        string refusal;
+        Assembly script = Assembly.Load(System.IO.File.ReadAllBytes("Scripted.dll"));
         var callers = new Dictionary<string, Func<string>>
         {
-            { "trace", () => TraceCopy.FindType("Loose", out refusal) == null ? refusal : "found" },
-            { "spawn", () => SpawnCopy.FindType("Loose", out refusal) == null ? refusal : "found" },
             { "readpath", () => "found " + PathCopy.Found("Loose") },
             { "seed", () => "found " + AppDomain.CurrentDomain.GetAssemblies().Sum(assembly => SeedCopy.TypesOf(assembly).Count(type => type.Name == "Loose")) },
         };
@@ -91,9 +75,9 @@ public static class Harness
         }
         var second = Listing.Counts;
         Func<Dictionary<Assembly, int>, Assembly, int> count = (counts, assembly) => counts.ContainsKey(assembly) ? counts[assembly] : 0;
-        var again = second.Keys.Where(a => !(a is AssemblyBuilder) && first.ContainsKey(a)).Select(a => a.GetName().Name).OrderBy(n => n).ToArray();
+        var again = second.Keys.Where(a => a != script && first.ContainsKey(a)).Select(a => a.GetName().Name).OrderBy(n => n).ToArray();
         Console.WriteLine("first call lists each assembly once: " + first.Values.All(n => n == 1));
-        Console.WriteLine("script assembly listed: " + count(first, builder) + " then " + count(second, builder));
+        Console.WriteLine("script assembly listed: " + count(first, script) + " then " + count(second, script));
         Console.WriteLine("failing assembly listed: " + count(first, broken) + " then " + count(second, broken));
         Console.WriteLine("file assemblies listed again: " + (again.Length == 0 ? "none" : string.Join(", ", again)));
     }
@@ -102,7 +86,7 @@ public static class Harness
 
 const skip = ['mono', 'mcs'].every((tool) => spawnSync('which', [tool]).status === 0) ? false : 'needs mono and mcs';
 
-test('type-name misses through different scripts, ReadPath and LevelSeed list each file assembly once between them, a script-compiled one on each script and LevelSeed walk, and one whose types fail to load once, its loadable types found by ReadPath and LevelSeed alone', { skip }, async (t) => {
+test('ReadPath and LevelSeed list each file assembly once between them, a script-compiled one on each LevelSeed walk only, and one whose types fail to load once, its loadable types found by both', { skip }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'type-listing-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const run = (command, args) => {
@@ -113,38 +97,31 @@ test('type-name misses through different scripts, ReadPath and LevelSeed list ea
   mkdirSync(join(dir, 'gone'));
   writeFileSync(join(dir, 'gone.cs'), 'namespace Gone { public class Base { } }\n');
   writeFileSync(join(dir, 'broken.cs'), 'namespace Broken { public class Derived : Gone.Base { } public class Loose { } }\n');
-  writeFileSync(join(dir, 'harness.cs'), await harness());
+  writeFileSync(join(dir, 'harness.cs'), harness());
   run('mcs', ['-target:library', `-out:${join(dir, 'gone', 'Gone.dll')}`, join(dir, 'gone.cs')]);
   // Gone.dll stays out of the probe path, so Broken.dll's GetTypes throws ReflectionTypeLoadException
   run('mcs', ['-target:library', `-r:${join(dir, 'gone', 'Gone.dll')}`, `-out:${join(dir, 'Broken.dll')}`, join(dir, 'broken.cs')]);
+  writeFileSync(join(dir, 'scripted.cs'), 'public class Scripted { }\n');
+  run('mcs', ['-target:library', `-out:${join(dir, 'Scripted.dll')}`, join(dir, 'scripted.cs')]);
   run('mcs', ['-r:System.Core.dll', `-out:${join(dir, 'harness.exe')}`, join(dir, 'harness.cs')]);
   const counts = ['first call lists each assembly once: True', 'failing assembly listed: 1 then 0', 'file assemblies listed again: none'];
-  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'trace,readpath,spawn']).trim().split('\n'), [
-    'trace: Type not found: Loose',
+  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'readpath,seed']).trim().split('\n'), [
     'readpath: found 1',
-    'spawn: Type not found: Loose',
-    counts[0],
-    'script assembly listed: 1 then 1',
-    ...counts.slice(1),
-  ]);
-  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'readpath,trace']).trim().split('\n'), [
-    'readpath: found 1',
-    'trace: Type not found: Loose',
+    'seed: found 1',
     counts[0],
     'script assembly listed: 0 then 1',
     ...counts.slice(1),
   ]);
-  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'seed,readpath,trace']).trim().split('\n'), [
+  assert.deepEqual(run('mono', [join(dir, 'harness.exe'), join(dir, 'Broken.dll'), 'seed,readpath']).trim().split('\n'), [
     'seed: found 1',
     'readpath: found 1',
-    'trace: Type not found: Loose',
     counts[0],
-    'script assembly listed: 1 then 1',
+    'script assembly listed: 1 then 0',
     ...counts.slice(1),
   ]);
 });
 
-test('ReadPath, LevelSeed and every library script listing types read and write the one AppDomain slot only under the same name and type', async () => {
+test('ReadPath, LevelSeed and the library script listing types read and write the one AppDomain slot only under the same name and type', async () => {
   const slots = {};
   for (const script of SLOT_SCRIPTS) {
     const { source } = await readScriptSource(script);

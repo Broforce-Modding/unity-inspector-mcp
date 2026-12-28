@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 const { OPAQUE_ORDER_LET_CODE, OPAQUE_ORDER_RESIDENT_SLOT, classSource } = await import('../lib/script-include.js');
 
@@ -71,8 +72,7 @@ const harness = (copies) => `using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
-${ENGINE}
-${copies}
+${ENGINE}${SCRIPT_COMPILER}${copies}
 public static class Harness
 {
     static List<Renderer> drawn = new List<Renderer>();

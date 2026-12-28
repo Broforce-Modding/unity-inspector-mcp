@@ -129,7 +129,7 @@
             Type lockstep = null;
             foreach (System.Reflection.Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (loaded is System.Reflection.Emit.AssemblyBuilder) continue;
+                if (Unity_Inspector_Mod.ScriptCompiler.IsGenerated(loaded)) continue;
                 Type found = loaded.GetType("Unity_Inspector_Mod.Lockstep");
                 if (found != null) lockstep = found;
             }

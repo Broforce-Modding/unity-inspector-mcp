@@ -23,7 +23,6 @@
 
 using System.Globalization;
 using System.IO;
-using System.Reflection.Emit;
 using System.Text;
 using Newtonsoft.Json.Linq;
 
@@ -632,7 +631,6 @@ public class ClipRecorder : MonoBehaviour
                                     subclasses = new List<Type>();
                                     foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
                                     {
-                                        if (assembly is AssemblyBuilder) continue;
                                         subclasses.AddRange(LevelSeed.TypesOf(assembly).Where(t => t != type && type.IsAssignableFrom(t)));
                                     }
                                 }
@@ -1362,7 +1360,7 @@ public class ClipRecorder : MonoBehaviour
         List<MethodBase> joined = new List<MethodBase>();
         for (Type type = behavior.GetType(); type != typeof(MonoBehaviour) && patchedTypes.Add(type); type = type.BaseType)
         {
-            if (type.IsGenericType || type.Assembly is AssemblyBuilder || type.Assembly == ModAssembly || type.Assembly.GetName().Name.StartsWith("UnityEngine")) continue;
+            if (type.IsGenericType || Unity_Inspector_Mod.ScriptCompiler.IsGenerated(type.Assembly) || type.Assembly == ModAssembly || type.Assembly.GetName().Name.StartsWith("UnityEngine")) continue;
             foreach (MethodInfo method in type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
                 if (Array.IndexOf(BackgroundMethods, method.Name) < 0) continue;

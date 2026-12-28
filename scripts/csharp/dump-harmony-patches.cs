@@ -30,49 +30,11 @@ public static class DumpHarmonyPatches
             return;
         }
 
-        var matches = new List<Type>();
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-            try
-            {
-                var exact = assembly.GetType(typeName, false);
-                if (exact != null && !matches.Contains(exact))
-                    matches.Add(exact);
-            }
-            catch { }
-        }
-        if (matches.Count == 0)
-        {
-            // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
-            var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
-            if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-                Type[] types;
-                if (!listed.TryGetValue(assembly, out types))
-                {
-                    try { types = assembly.GetTypes(); }
-                    catch (System.Reflection.ReflectionTypeLoadException partial) { types = partial.Types; }
-                    catch { types = new Type[0]; }
-                    listed[assembly] = types;
-                }
-                if (types.Any(listedType => listedType == null)) continue;
-                matches.AddRange(types.Where(t => t.Name == typeName));
-            }
-        }
-        if (matches.Count > 1)
-        {
-            ScriptContext.Logger(typeName + " names more than one type: " +
-                string.Join(", ", matches.Select(t => t.FullName + " in " + t.Assembly.GetName().Name).ToArray()));
-            return;
-        }
-        var type = matches.Count == 1 ? matches[0] : null;
-
+        string refusal;
+        var type = ReadPath.FindType(typeName, out refusal);
         if (type == null)
         {
-            ScriptContext.Logger("Type not found: " + typeName);
+            ScriptContext.Logger(refusal);
             return;
         }
 
@@ -123,4 +85,7 @@ public static class DumpHarmonyPatches
                 " -> " + p.PatchMethod.DeclaringType.FullName + "." + p.PatchMethod.Name);
         }
     }
+
+    // #include ReadPath
+    // #include BroMakerIssues
 }

@@ -83,7 +83,6 @@ public static class PointerHover
             Dictionary<string, Assembly> byName = new Dictionary<string, Assembly>();
             foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
                 string file;
                 try { file = assembly.Location; }
                 catch (NotSupportedException) { continue; }

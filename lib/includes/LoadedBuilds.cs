@@ -23,7 +23,6 @@
         {
             foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
                 string location;
                 try { location = assembly.Location; }
                 catch (NotSupportedException) { continue; }

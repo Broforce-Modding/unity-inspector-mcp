@@ -45,7 +45,7 @@ public static class SpawnCapture
             captureLimit = 10;
 
         string refusal;
-        var type = FindType(typeName, out refusal);
+        var type = ReadPath.FindType(typeName, out refusal);
         if (type == null)
         {
             ScriptContext.Logger(refusal);
@@ -171,54 +171,6 @@ public static class SpawnCapture
             "patches are still applied: every call of every patched overload still pays for " +
             "Harmony's argument array and the boxing of its value arguments. Use unload_script " +
             "to remove them.");
-    }
-
-    private static Type FindType(string typeName, out string refusal)
-    {
-        refusal = null;
-        var matches = new List<Type>();
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (assembly is System.Reflection.Emit.AssemblyBuilder) continue;
-            Type exact = null;
-            try { exact = assembly.GetType(typeName, false); }
-            catch { }
-            if (exact != null && !matches.Contains(exact)) matches.Add(exact);
-        }
-
-        var compiled = false;
-        if (matches.Count == 0)
-        {
-            // Mono logs a block of load warnings on every GetTypes of some mods' Json.NET: list each file assembly once per launch
-            var listed = AppDomain.CurrentDomain.GetData("UnityInspector.AssemblyTypes") as Dictionary<System.Reflection.Assembly, Type[]>;
-            if (listed == null) AppDomain.CurrentDomain.SetData("UnityInspector.AssemblyTypes", listed = new Dictionary<System.Reflection.Assembly, Type[]>());
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                var scriptAssembly = assembly is System.Reflection.Emit.AssemblyBuilder;
-                Type[] types;
-                if (scriptAssembly || !listed.TryGetValue(assembly, out types))
-                {
-                    try { types = assembly.GetTypes(); }
-                    catch (System.Reflection.ReflectionTypeLoadException partial) { types = partial.Types; }
-                    catch { types = new Type[0]; }
-                    if (!scriptAssembly) listed[assembly] = types;
-                }
-                if (types.Any(listedType => listedType == null)) continue;
-                var named = types.Where(t => t.Name == typeName || t.FullName == typeName).ToList();
-                if (assembly is System.Reflection.Emit.AssemblyBuilder) compiled |= named.Count > 0;
-                else matches.AddRange(named);
-            }
-        }
-
-        if (matches.Count == 1) return matches[0];
-        if (matches.Count > 1)
-            refusal = typeName + " names more than one type: " +
-                string.Join(", ", matches.Select(t => t.FullName + " in " + t.Assembly.GetName().Name).ToArray());
-        else
-            refusal = compiled
-                ? typeName + " is compiled by the script system; Harmony cannot patch it"
-                : "Type not found: " + typeName;
-        return null;
     }
 
     private static TargetInfo BuildTarget(MethodInfo method)
@@ -393,4 +345,7 @@ public static class SpawnCapture
             ScriptContext.Harmony.UnpatchAll(ScriptContext.Harmony.Id);
         ScriptContext.Logger("Spawn capture stopped. " + recorded + " invocation(s) recorded.");
     }
+
+    // #include ReadPath
+    // #include BroMakerIssues
 }

@@ -1,7 +1,7 @@
 # lib
 
 - Keep state a later compile must find in an `AppDomain` slot, never a static.
-- Store only whole `Type[]`s in the `UnityInspector.AssemblyTypes` slot: `GetTypes()`'s, a partial load's `ReflectionTypeLoadException.Types` with nulls, else empty; never an `AssemblyBuilder`'s, listed fresh.
+- Store only whole `Type[]`s in the `UnityInspector.AssemblyTypes` slot: `GetTypes()`'s, a partial load's `ReflectionTypeLoadException.Types` with nulls, else empty; never a `ScriptCompiler.IsGenerated` assembly's, listed fresh.
 
 ## The command queue
 
@@ -16,13 +16,13 @@
 ## Imports and includes
 
 - Where two modules import each other, read the other's exports only inside a function.
-- **A C# include is one `lib/includes/<Name>.cs`**, a class body, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source declares no enum and no generic type, and nests no other include.
+- **A C# include is one `lib/includes/<Name>.cs`**, a class body, `<Name>` a C# identifier: never an `INCLUDE_SOURCES` entry in `script-include.js`. An included source nests no other include.
 - **Declared once**: send each include the server puts at the top level of an `execute_code` per step, run, sweep, shot or Issues read, and each in a direct `execute_code` or a step of only include lines, through `sendDeclaredOnce()` and `declareOnce()`; a run's or sweep's send gives as `owner` the client the run or sweep was handed, never a wrapper of it. Keep the hash check the code's first statement.
 
 ## Game-side patches
 
 - **Residents**: a game-side class whose patches outlive a run keeps a resident, the copy its `AppDomain` slot names beside its `SourceHash`, named before its first patch. The resident patches each method once under its own fixed Harmony id, never `ScriptContext.Harmony`. Never unpatch per run: while its gate is off, every handler it installs does what the unpatched game does. Only a copy of another hash than the slot names unpatches the id, one `Unpatch` per method.
-  - A lookup whose miss reads every loaded assembly runs once per resident, never per run or per record; a per-run type's static initializer runs on every record. A walk over `GetAssemblies()` for a mod's type or assembly skips `AssemblyBuilder` assemblies.
+  - A lookup whose miss reads every loaded assembly runs once per resident, never per run or per record; a per-run type's static initializer runs on every record. A walk over `GetAssemblies()` for a mod's type or assembly skips `ScriptCompiler.IsGenerated` assemblies.
 - **Inlined targets**: patch all the targets one call patches first, then rebuild their callers through `LevelSeed.PatchCallers` under the same id; never pin caller lists. Build the caller index once per launch and hand out only a complete one. A caller leaves a target's pending set (`PendingSlot`) only once a rebuild of it begun after that target's patch succeeds. Follow every unpatch of a whole id with `LevelSeed.ForgetCallers` of that id, and take no `Recompile` off any other way.
 - **`ClockReaders`** and **`RealClockReaders`** list the methods reading `Time.time` as a phase and those whose real-time reads change the simulation, as `Type:Method:reads`, a mod's type named in full with each known build's count joined by `|`. Recount `reads` when the game or a mod changes a method. Put every game method the walk moves to the held real clock on `RealClockReaders`, and none it moves to the level clock on `ClockReaders`.
 - **Pools** (`FreshPool`, `fresh-pool.cs`): set banks aside only in `LevelSeed.SetAsideSlot`, and destroy banked effects only in `LevelSeed`'s gated-load purge; never otherwise destroy, detach or re-index a pooled effect.

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { line, member } from './support/csharp-member.js';
+import { SCRIPT_COMPILER } from './support/script-compiler.js';
 
 const { classSource } = await import('../lib/script-include.js');
 const { eventMethodProblems } = await import('../lib/steps/record-columns.js');
@@ -31,7 +32,7 @@ const FIXTURE = `namespace Fixture
 const harness = (source) => `using System;
 using System.Collections.Generic;
 using System.Linq;
-public static class ReadPath
+${SCRIPT_COMPILER}public static class ReadPath
 {
 ${member(source, 'public sealed class ReadPathException')}
 ${line(source, 'private const System.Reflection.BindingFlags MemberFlags')}
@@ -39,7 +40,7 @@ ${line(source, 'public const string SourceHash')}
 ${line(source, 'public const string TypeIndexSlot')}
 ${line(source, 'public const string AssemblyTypesSlot')}
 ${['public static System.Reflection.MethodBase ResolveMethod(', 'public static Type EventType(', 'public static Type EventFilter(', 'private static string GenericName(',
-  'private static Type FindType(', 'private static List<Type> ScriptTypes(', 'private static Dictionary<string, List<Type>> TypesByName(', 'private static Dictionary<System.Reflection.Assembly, Type[]> AssemblyTypes(', 'private static List<Type> TypesNamed(', 'private static Type[] TypesOf(',
+  'public static Type FindType(', 'public static List<Type> ScriptTypes(', 'public static Dictionary<string, List<Type>> TypesByName(', 'private static Dictionary<System.Reflection.Assembly, Type[]> AssemblyTypes(', 'private static List<Type> TypesNamed(', 'private static Type[] TypesOf(',
   'private static string[] Closest(', 'private static int Distance(', 'private static string Signature(', 'private static string Keyword('].map((signature) => member(source, signature)).join('')}
     public static void Main(string[] args)
     {

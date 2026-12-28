@@ -27,7 +27,7 @@ paths:
 
 `remote-files.js`'s game-side code and reader:
 
-- The code writes `System.IO` names in full, quotes every path through `csString()`, declares no generic type or enum, and opens the game files it reads with `FileShare.ReadWrite` (`openShared()`).
+- The code writes `System.IO` names in full, quotes every path through `csString()` and opens the game files it reads with `FileShare.ReadWrite` (`openShared()`).
 - A read's result is one string, never an array: a result array is cut at 100 items.
 - Change the stub mod in `test/support/remote-fs.js` together with what a builder's C# does.
 - **Reads compile nothing**: every chunk is a member read of the resident reader (`readerCode()`, `READER_TYPE`) through `inspect_component`, one `TRANSFER_MAX_BYTES` each. Once the reader is installed, log syncs and screenshot pulls send no `execute_code`, and a clip's or sweep's fetch sends no compile per chunk.
