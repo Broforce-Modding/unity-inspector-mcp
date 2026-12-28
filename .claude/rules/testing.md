@@ -39,4 +39,4 @@ The set's checks fail whenever a launch logs an entry, its plays that cause erro
 
 ## Rule for changes
 
-An in-game script follows the `unity-inspector-test-scripts` skill's Writing a script rules 1, 2, 3 and 7, and one that loads levels rules 4 and 5 too.
+An in-game script follows the `unity-inspector-test-scripts` skill's Writing a script rules 1, 2, 3 and 8, and one that loads levels rules 4 and 5 too.
