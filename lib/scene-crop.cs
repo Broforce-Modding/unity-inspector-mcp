@@ -1,3 +1,5 @@
+    public const int PixelsPerUnit = 4;
+
     public class Box
     {
         public float Left;
@@ -12,7 +14,7 @@
     }
 
     private readonly Camera backdropCamera;
-    private readonly Color32 backdropColor;
+    public readonly Color32 backdropColor;
     private readonly Action<string> log;
     private RenderTexture texture;
     private int readX;
@@ -97,24 +99,27 @@
         float depth = view.WorldToViewportPoint(center).z;
         Vector3 low = view.ViewportToWorldPoint(new Vector3(0f, 0f, depth));
         Vector3 high = view.ViewportToWorldPoint(new Vector3(1f, 1f, depth));
-        // Whole units from the followed sprite's center keep its texel centers on pixel centers, so an odd width or height sits half a unit right or up
+        // Whole units from the followed sprite's center keep its texel edges on pixel edges, so an odd width or height sits half a unit right or up
         float left = center.x - width / 2;
         float bottom = center.y - height / 2;
         // The texture spans the screen too: image effects read the game's screen-sized buffers at the position they draw to
-        int spanX = Span(left, width, low.x, high.x, out readX);
-        int spanY = Span(bottom, height, low.y, high.y, out readY);
-        readWidth = width;
-        readHeight = height;
+        int padX, padY;
+        int spanX = Span(left, width, low.x, high.x, out padX);
+        int spanY = Span(bottom, height, low.y, high.y, out padY);
+        readX = padX * PixelsPerUnit;
+        readY = padY * PixelsPerUnit;
+        readWidth = width * PixelsPerUnit;
+        readHeight = height * PixelsPerUnit;
 
-        Vector3 a = view.WorldToViewportPoint(new Vector3(left - readX, bottom - readY, center.z));
-        Vector3 b = view.WorldToViewportPoint(new Vector3(left - readX + spanX, bottom - readY + spanY, center.z));
+        Vector3 a = view.WorldToViewportPoint(new Vector3(left - padX, bottom - padY, center.z));
+        Vector3 b = view.WorldToViewportPoint(new Vector3(left - padX + spanX, bottom - padY + spanY, center.z));
         Matrix4x4 crop = Matrix4x4.identity;
         crop.m00 = 1f / (b.x - a.x);
         crop.m03 = (1f - a.x - b.x) / (b.x - a.x);
         crop.m11 = 1f / (b.y - a.y);
         crop.m13 = (1f - a.y - b.y) / (b.y - a.y);
 
-        texture = SizedTexture(texture, spanX, spanY);
+        texture = SizedTexture(texture, spanX * PixelsPerUnit, spanY * PixelsPerUnit);
         int drawn = Draw(crop, hidden);
         view.transform.localRotation = own;
         return drawn;

@@ -113,7 +113,8 @@ const recordTemps = async () => (await fs.readdir(os.tmpdir())).filter((name) =>
 function finishRecording(game, args, { plan = PLAN_RESULT, frames = Number(args.frames), short = 0, sidecar = true, done = {} } = {}) {
   const { remote, slot } = game;
   const at = (name) => path.posix.join(args.outDir, name);
-  const size = Number(args.width) * Number(args.height) * 3 * frames;
+  const [width, height] = [args.width, args.height].map((size) => 4 * Number(size));
+  const size = width * height * 3 * frames;
   const bytes = Buffer.alloc(size - short);
   for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 7) % 251;
   remote.write(at(RECORDER_FILES.frames), bytes);
@@ -123,7 +124,7 @@ function finishRecording(game, args, { plan = PLAN_RESULT, frames = Number(args.
     remote.write(at(RECORDER_FILES.sidecar), `${lines.join('\n')}\n`);
   }
   remote.write(at(RECORDER_FILES.done), JSON.stringify({
-    plan, frames, width: Number(args.width), height: Number(args.height), noCharacter: 2, offscreen: 3, levelSeed: 4242, stills: [], ...done,
+    plan, frames, width, height, noCharacter: 2, offscreen: 3, levelSeed: 4242, stills: [], ...done,
   }));
   slot.entry = { kind: 'claim', token: args.claim, out: args.outDir, leaseEnd: slot.now + Number(args.hold) };
   slot.history.push({ why: 'finish', entry: slot.entry });
@@ -304,30 +305,31 @@ test('clip refuses record values out of range and raw frames over the cap', asyn
   assert.deepEqual(game.seen, [], 'nothing reached the game');
 });
 
-test('record settings take their boundaries and defaults, the frame the box\'s full size in world units', () => {
+test('record settings take their boundaries and defaults, the frame 4 pixels a world unit of the box\'s full size', () => {
   const defaults = recordSettings({ seconds: 1 });
   assert.deepEqual(defaults.problems, []);
   assert.deepEqual(defaults.settings, {
-    seconds: 1, frames: 30, rate: 30, width: 48, height: 48, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, show: [], stills: [], scale: 8, rawBytes: 48 * 48 * 3 * 30,
+    seconds: 1, frames: 30, rate: 30, box: [48, 48], width: 192, height: 192, offset: [0, 0], follow: true, screen: false, backdrop: null, video: true, show: [], stills: [], scale: 2, rawBytes: 192 * 192 * 3 * 30,
   });
   const edges = recordSettings({ seconds: 30, box: [1, 256], offset: [-3, 4], follow: false, backdrop: true });
   assert.deepEqual(edges.problems, []);
   assert.equal(edges.settings.frames, 900);
-  assert.equal(edges.settings.width, 2);
-  assert.equal(edges.settings.height, 512);
-  assert.equal(edges.settings.scale, 4, 'past 256 units on the longer side, 4x');
-  assert.equal(recordSettings({ seconds: 1, box: [128, 1] }).settings.scale, 8, 'up to 256 units on the longer side, 8x');
+  assert.equal(edges.settings.width, 8);
+  assert.equal(edges.settings.height, 2048);
+  assert.equal(edges.settings.scale, 1, 'past 256 units on the longer side, 1x');
+  assert.equal(recordSettings({ seconds: 1, box: [128, 1] }).settings.scale, 2, 'up to 256 units on the longer side, 2x');
   assert.equal(edges.settings.backdrop, '#FF00FF');
   assert.equal(edges.settings.follow, false);
   const half = recordSettings({ seconds: 1.5, box: [93, 52.5], backdrop: '#404040' });
   assert.deepEqual(half.problems, []);
   assert.equal(half.settings.frames, 45);
-  assert.equal(half.settings.width, 186);
-  assert.equal(half.settings.height, 105, 'a half-unit half makes a box of whole units');
+  assert.deepEqual(half.settings.box, [186, 105]);
+  assert.equal(half.settings.width, 744);
+  assert.equal(half.settings.height, 420, 'a half-unit half makes a box of whole units');
   assert.equal(half.settings.backdrop, '#404040');
-  const stills = (last) => [...Array.from({ length: 4 }, () => ({ at: 0, frames: 900, box: 256 })), { at: 0, frames: last, box: 256 }];
-  assert.deepEqual(recordSettings({ seconds: 30, box: 256, stills: stills(46) }).problems, [], 'at the cap');
-  assert.match(recordSettings({ seconds: 30, box: 256, stills: stills(47) }).problems.join(), /over the 6144 MiB cap/);
+  const stills = (last) => [...Array.from({ length: 4 }, () => ({ at: 0, frames: 900, box: 64 })), { at: 0, frames: last, box: 64 }];
+  assert.deepEqual(recordSettings({ seconds: 30, box: 64, stills: stills(46) }).problems, [], 'at the cap');
+  assert.match(recordSettings({ seconds: 30, box: 64, stills: stills(47) }).problems.join(), /over the 6144 MiB cap/);
 });
 
 test('clip refuses a folder that is not absolute, whose parent is missing, that is a file or holds anything, and an ffmpeg without libx264', async (t) => {
@@ -454,7 +456,7 @@ test('a recording claims the game, clears what earlier runs left, runs the recor
   const frames = remote.callsOf('read').filter((call) => call.params.segments[0].path.endsWith('frames.rgb'));
   assert.equal(frames.length, 1);
   const input = await fs.readFile(STUB_FFMPEG_INPUT);
-  assert.equal(input.length, 6 * 4 * 3 * 30);
+  assert.equal(input.length, 24 * 16 * 3 * 30);
   assert.equal(input[100], (100 * 7) % 251, 'the encoder read the game\'s frames');
   assert.equal(await fs.readFile(clip, 'utf-8'), 'an mp4');
   assert.deepEqual(await folderHolds(folder), ['step2.frames.tsv', 'step2.mp4'], 'the clip and its sidecar, no .part file');
@@ -614,7 +616,7 @@ test('a held recording whose frames run past the silence window finishes while i
 
 test('a frames file over one transfer comes in segments, appended to disk', async (t) => {
   const game = await clipGame(t);
-  const { run } = await recordRun(t, game, { steps: [markedStep({ seconds: 1, box: [256, 64] })] });
+  const { run } = await recordRun(t, game, { steps: [markedStep({ seconds: 1, box: [64, 16] })] });
   assert.equal(run.passed, true, JSON.stringify(run.results));
   const reads = game.remote.callsOf('read').filter((call) => call.params.segments[0].path.endsWith('frames.rgb'));
   assert.equal(reads.length, Math.ceil((512 * 128 * 3 * 30) / (2 * 1024 * 1024)));
@@ -641,7 +643,7 @@ test('a fetch that outlasts its claim\'s lease while every read answers renews t
       }
     },
   });
-  const { run, sidecar } = await recordRun(t, game, { steps: [markedStep({ seconds: 2, box: [256, 64] })], options: { now } });
+  const { run, sidecar } = await recordRun(t, game, { steps: [markedStep({ seconds: 2, box: [64, 16] })], options: { now } });
   assert.equal(run.passed, true, JSON.stringify(run.results));
   const reads = game.seen.filter(fetching).length;
   assert.ok(reads * 9 > Number(game.recorder.args.hold), 'the fetch ran the game\'s clock past the recorder\'s hold');
@@ -658,8 +660,8 @@ const failures = [
   ['an unloaded recorder', { onRecorder: (game, args) => game.remote.write(path.posix.join(args.outDir, 'unloaded'), 'the recorder was unloaded after 3 of 30 frames') }, /the recorder was unloaded before it finished/],
   ['a recorder that never finishes', { onRecorder: null }, /the recording had not finished 30 frames past its length, \d+s after it started: the recorder had written 7 of 30 frames at 4\.5 real frames a second/],
   ['a missing sidecar', { onRecorder: (game, args) => finishRecording(game, args, { sidecar: false }) }, /frames\.tsv did not arrive from the game: missing on the game's machine/],
-  ['a short frames file', { onRecorder: (game, args) => finishRecording(game, args, { short: 5 }) }, /frames\.rgb did not arrive from the game: it held 1435 of 1440 bytes/],
-  ['a done of other dimensions', { onRecorder: (game, args) => finishRecording(game, args, { done: { width: 8 } }) }, /the recorder wrote 30 frames of 8x4, not the 30 of 4x4 asked for/],
+  ['a short frames file', { onRecorder: (game, args) => finishRecording(game, args, { short: 5 }) }, /frames\.rgb did not arrive from the game: it held 23035 of 23040 bytes/],
+  ['a done of other dimensions', { onRecorder: (game, args) => finishRecording(game, args, { done: { width: 8 } }) }, /the recorder wrote 30 frames of 8x16, not the 30 of 16x16 asked for/],
   ['a refused recorder', { scriptReply: { success: false, error: 'Main() threw an exception: clip recorder startup failed: player 0 has no character. The script stays loaded with whatever Main() did before that, its patches and objects included; unload_script tears it down.', loaded: true } }, /the recorder did not start: Main\(\) threw an exception: clip recorder startup failed: player 0 has no character\.$/],
 ];
 
@@ -696,7 +698,7 @@ test('an encode is stopped only once it stops taking in frames and encoding them
   clipTiming.encodeStallMs = 1000;
   process.env.STUB_FFMPEG_MODE = 'slow';
   const taking = await clipGame(t);
-  const slow = cancelAtEnd(t, (signal) => recordRun(t, taking, { steps: [markedStep({ seconds: 1, box: [256, 64] })], options: { signal } }));
+  const slow = cancelAtEnd(t, (signal) => recordRun(t, taking, { steps: [markedStep({ seconds: 1, box: [64, 16] })], options: { signal } }));
   await until(() => exists(gate('first')), t, slow);
   t.mock.timers.tick(900);
   await fs.rm(gate('first'));

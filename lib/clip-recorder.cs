@@ -6,15 +6,15 @@
 // #args player: Player index whose character the box follows (default 0)
 // #args frames: Frames to record, at rate a second
 // #args rate: Frames a second the recording holds the capture clock at, 1 to 512 (default 30)
-// #args width: Width of the box in whole world units, and of each frame in pixels; with screen, the screen's width
-// #args height: Height of the box in whole world units, and of each frame in pixels; with screen, the screen's height
+// #args width: Width of the box in whole world units; with screen, the screen's width in pixels
+// #args height: Height of the box in whole world units; with screen, the screen's height in pixels
 // #args screen: "true" records each frame as the whole screen at the game's own resolution, HUD included, in place of the box (default false)
 // #args offsetX: World units added to the box center's x (default 0)
 // #args offsetY: World units added to the box center's y (default 0)
 // #args follow: "false" keeps the box where it was on the first recorded frame (default true)
 // #args backdrop: A color as #RRGGBB to render the frames on, with the level's scenery hidden (default none)
 // #args video: "false" renders and writes no clip frames (default true)
-// #args stills: JSON list of {at, frames, width, height, screen, centerX, centerY}: at is a recorded frame number or an input driver action whose press starts the still; screen true takes the whole screen, width and height being its size; centerX and centerY fix its center (default the clip frame's)
+// #args stills: JSON list of {at, frames, width, height, screen, centerX, centerY}: at is a recorded frame number or an input driver action whose press starts the still; width and height are its box in whole world units; screen true takes the whole screen, width and height being its size in pixels; centerX and centerY fix its center (default the clip frame's)
 // #args stillBackdrop: The color as #RRGGBB of the stills' plain-backdrop renders (default #FF00FF)
 // #args claim: The token of the claim run_test_script took for this recording
 // #args hold: Seconds a finished recording keeps the game claimed under claim, for the server to fetch outDir (default 0)
@@ -91,6 +91,8 @@ public class ClipRecorder : MonoBehaviour
     private int rate;
     private int player;
     private int total;
+    private int boxWidth;
+    private int boxHeight;
     private int width;
     private int height;
     private Vector3 offset;
@@ -103,7 +105,6 @@ public class ClipRecorder : MonoBehaviour
 
     private SceneCrop crop;
     private FileStream frames;
-    private Color32[] filled;
     private byte[] rgb;
     private readonly List<string> rows = new List<string>();
     private ReadPath.Reader[] columns = new ReadPath.Reader[0];
@@ -131,6 +132,8 @@ public class ClipRecorder : MonoBehaviour
         public int At = -1;
         public int Key = -1;
         public int Count;
+        public int BoxWidth;
+        public int BoxHeight;
         public int Width;
         public int Height;
         public bool WholeScreen;
@@ -140,8 +143,6 @@ public class ClipRecorder : MonoBehaviour
         public int First = -1;
         public int Written;
         public int Offscreen;
-        public Color32[] SceneFill;
-        public Color32[] BackdropFill;
     }
 
     private class EventEntry
@@ -241,9 +242,9 @@ public class ClipRecorder : MonoBehaviour
             armed = PlanRunner.Arm(ScriptContext.GetArg("plan", "{}"), rate);
             int player = ParseInt(ScriptContext.GetArg("player", "0"), 0);
             int total = ParseInt(ScriptContext.GetArg("frames", "0"), 0);
-            int width = ParseInt(ScriptContext.GetArg("width", "0"), 0);
-            int height = ParseInt(ScriptContext.GetArg("height", "0"), 0);
-            if (total < 1 || width < 1 || height < 1) throw new Exception("frames, width and height must all be positive");
+            int boxWidth = ParseInt(ScriptContext.GetArg("width", "0"), 0);
+            int boxHeight = ParseInt(ScriptContext.GetArg("height", "0"), 0);
+            if (total < 1 || boxWidth < 1 || boxHeight < 1) throw new Exception("frames, width and height must all be positive");
             string backdrop = ScriptContext.GetArg("backdrop", "");
             Color32 fill = backdrop == "" ? new Color32(0, 0, 0, 255) : PlainBackdrop.ParseColor(backdrop);
             bool video = ScriptContext.GetArg("video", "true") != "false";
@@ -267,8 +268,10 @@ public class ClipRecorder : MonoBehaviour
             instance.rate = rate;
             instance.player = player;
             instance.total = total;
-            instance.width = width;
-            instance.height = height;
+            instance.boxWidth = boxWidth;
+            instance.boxHeight = boxHeight;
+            instance.width = screen ? boxWidth : boxWidth * SceneCrop.PixelsPerUnit;
+            instance.height = screen ? boxHeight : boxHeight * SceneCrop.PixelsPerUnit;
             instance.offset = new Vector3(ParseFloat(ScriptContext.GetArg("offsetX", "0"), 0f), ParseFloat(ScriptContext.GetArg("offsetY", "0"), 0f), 0f);
             instance.follow = ScriptContext.GetArg("follow", "true") != "false";
             instance.backdropOn = backdrop != "";
@@ -278,11 +281,7 @@ public class ClipRecorder : MonoBehaviour
             instance.video = video;
             instance.screen = screen;
             instance.boxless = boxless;
-            if (video)
-            {
-                instance.filled = Filled(width * height, fill);
-                instance.rgb = new byte[width * height * 3];
-            }
+            if (video) instance.rgb = new byte[instance.width * instance.height * 3];
             Camera backdropCamera = null;
             if (instance.backdropOn || stillList.Count > 0)
             {
@@ -319,9 +318,11 @@ public class ClipRecorder : MonoBehaviour
                     if (still.Key < 0 || instance.keyStates == null) Log("A still at the press of " + at + " cannot start: the input driver's key states could not be read");
                 }
                 still.Count = (int)entry["frames"];
-                still.Width = (int)entry["width"];
-                still.Height = (int)entry["height"];
+                still.BoxWidth = (int)entry["width"];
+                still.BoxHeight = (int)entry["height"];
                 still.WholeScreen = entry["screen"] != null && (bool)entry["screen"];
+                still.Width = still.WholeScreen ? still.BoxWidth : still.BoxWidth * SceneCrop.PixelsPerUnit;
+                still.Height = still.WholeScreen ? still.BoxHeight : still.BoxHeight * SceneCrop.PixelsPerUnit;
                 if (entry["centerX"] != null)
                 {
                     still.FixedCenter = true;
@@ -329,11 +330,6 @@ public class ClipRecorder : MonoBehaviour
                     still.CenterY = (float)entry["centerY"];
                 }
                 if (still.Count < 1 || still.Width < 1 || still.Height < 1) throw new Exception("a still's frames, width and height must all be positive");
-                if (!still.WholeScreen)
-                {
-                    still.SceneFill = Filled(still.Width * still.Height, new Color32(0, 0, 0, 255));
-                    still.BackdropFill = Filled(still.Width * still.Height, stillFill);
-                }
                 instance.stills.Add(still);
             }
             if (instance.stills.Any(still => !still.WholeScreen))
@@ -760,7 +756,7 @@ public class ClipRecorder : MonoBehaviour
                             throw new Exception("the screen is " + Screen.width + "x" + Screen.height + ", not the " + width + "x" + height + " the run read before its steps");
                         pixels = backdropOn ? WholeScreen(crop) : SceneCrop.ReadRegion(null, 0, 0, width, height);
                     }
-                    else pixels = Crop(crop, center, width, height, backdropOn, filled, out partOff);
+                    else pixels = Crop(crop, center, boxWidth, boxHeight, backdropOn, out partOff);
                     if (partOff) offscreen++;
                     for (int i = 0, j = 0; i < pixels.Length; i++)
                     {
@@ -815,9 +811,9 @@ public class ClipRecorder : MonoBehaviour
 
                     Vector3 stillCenter = still.FixedCenter ? new Vector3(still.CenterX, still.CenterY, center.z) : center;
                     bool stillOff;
-                    Color32[] scene = Crop(sceneCrop, stillCenter, still.Width, still.Height, false, still.SceneFill, out stillOff);
+                    Color32[] scene = Crop(sceneCrop, stillCenter, still.BoxWidth, still.BoxHeight, false, out stillOff);
                     WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-scene.png"), scene, still.Width, still.Height);
-                    Color32[] plain = Crop(stillCrop, stillCenter, still.Width, still.Height, true, still.BackdropFill, out stillOff);
+                    Color32[] plain = Crop(stillCrop, stillCenter, still.BoxWidth, still.BoxHeight, true, out stillOff);
                     WritePng(Path.Combine(outDir, "still" + (s + 1) + "-" + still.Written + "-backdrop.png"), plain, still.Width, still.Height);
                     if (stillOff) still.Offscreen++;
                     still.Written++;
@@ -1090,19 +1086,12 @@ public class ClipRecorder : MonoBehaviour
         }
     }
 
-    private static Color32[] Filled(int count, Color32 color)
-    {
-        Color32[] pixels = new Color32[count];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = color;
-        return pixels;
-    }
-
-    private Color32[] Crop(SceneCrop with, Vector3 at, int boxWidth, int boxHeight, bool plain, Color32[] fill, out bool partOff)
+    private Color32[] Crop(SceneCrop with, Vector3 at, int boxWidth, int boxHeight, bool plain, out bool partOff)
     {
         SceneCrop.Box area = SceneCrop.Project(at, boxWidth * 0.5f, boxHeight * 0.5f);
         partOff = area == null || !area.OnScreen || area.Left < 0f || area.Bottom < 0f
                   || area.Left + area.Width > Screen.width || area.Bottom + area.Height > Screen.height;
-        if (area == null || !area.OnScreen) return fill;
+        if (area == null || !area.OnScreen) return Enumerable.Repeat(with.backdropColor, boxWidth * boxHeight * SceneCrop.PixelsPerUnit * SceneCrop.PixelsPerUnit).ToArray();
         List<KeyValuePair<Transform, Vector3>> moved = new List<KeyValuePair<Transform, Vector3>>();
         try
         {
@@ -1165,11 +1154,11 @@ public class ClipRecorder : MonoBehaviour
         tiedCamera = null;
     }
 
-    private static void WritePng(string file, Color32[] pixels, int boxWidth, int boxHeight)
+    private static void WritePng(string file, Color32[] pixels, int width, int height)
     {
         Color32[] opaque = new Color32[pixels.Length];
         for (int i = 0; i < pixels.Length; i++) opaque[i] = new Color32(pixels[i].r, pixels[i].g, pixels[i].b, 255);
-        Texture2D image = new Texture2D(boxWidth, boxHeight, TextureFormat.RGBA32, false);
+        Texture2D image = new Texture2D(width, height, TextureFormat.RGBA32, false);
         try
         {
             image.SetPixels32(opaque);

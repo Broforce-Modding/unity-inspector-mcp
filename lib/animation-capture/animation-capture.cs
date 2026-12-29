@@ -4,7 +4,7 @@
 // #args outDir: Directory the game writes strips, capture.json and the done/error sentinel into (created if missing)
 // #args statesFile: Path to the JSON state list (lib/animation-capture/states/base-states.json is the shape to follow)
 // #args player: Player index whose character is captured (default 0)
-// #args box: World-unit half-size of the crop box; each strip cell is 2*box pixels (default 24)
+// #args box: World-unit half-size of the crop box; each strip cell is 8*box pixels (default 24)
 // #args suppress: "false" to let the swept animations fire their real specials and attacks (default true)
 // #args claim: The token of the claim capture_animations took for this run, which Main() may replace (default none)
 // #args backdrop: A color as #RRGGBB to render the strips on, with the level's scenery hidden (default none)
@@ -53,6 +53,7 @@ public class AnimationCapture : MonoBehaviour
     private JArray states;
     private JObject sweepParams;
     private float box;
+    private int cellUnits;
     private int cellPx;
     private string claimToken;
     private float holdSeconds;
@@ -305,7 +306,7 @@ public class AnimationCapture : MonoBehaviour
             JObject parameters;
             JArray stateList = ReadStates(statesFile, out parameters);
             int cellSize = Mathf.Max(1, Mathf.RoundToInt(boxSize * 2f));
-            CheckStripSize(stateList, cellSize, boxSize);
+            CheckStripSize(stateList, cellSize * SceneCrop.PixelsPerUnit, boxSize);
 
             TestVanDammeAnim hero = ResolveCharacter(player);
             string unsweepable = Unsweepable(hero, player);
@@ -328,7 +329,8 @@ public class AnimationCapture : MonoBehaviour
             instance.playerIndex = player;
             instance.states = stateList;
             instance.box = boxSize;
-            instance.cellPx = cellSize;
+            instance.cellUnits = cellSize;
+            instance.cellPx = cellSize * SceneCrop.PixelsPerUnit;
             instance.claimToken = claim;
             instance.holdSeconds = hold;
             instance.sweepParams = parameters ?? new JObject();
@@ -482,7 +484,7 @@ public class AnimationCapture : MonoBehaviour
         if (width > limit || cellSize > limit)
         {
             throw new Exception("box " + boxSize + " makes a " + frames + "-frame strip " + width + " px wide, over this GPU's "
-                + limit + " px texture limit: use a smaller box");
+                + limit + " px texture limit: use a smaller box, or only with states of fewer frames");
         }
     }
 
@@ -2953,7 +2955,7 @@ public class AnimationCapture : MonoBehaviour
             offscreen = false;
 
             List<Renderer> hidden = backdropOn ? PlainBackdrop.HiddenRenderers() : null;
-            if (sceneCrop.Render(center, cellPx, cellPx, hidden) == 0) NoteNoCamera();
+            if (sceneCrop.Render(center, cellUnits, cellUnits, hidden) == 0) NoteNoCamera();
             pixels = sceneCrop.Read();
             contributionFailure = CheckContribution(pixels, center, hidden);
         }
@@ -2985,7 +2987,7 @@ public class AnimationCapture : MonoBehaviour
 
             if (disabled.Count == 0) return "the character has no enabled renderer";
 
-            if (contributionCrop.Render(center, cellPx, cellPx, hidden) == 0) NoteNoCamera();
+            if (contributionCrop.Render(center, cellUnits, cellUnits, hidden) == 0) NoteNoCamera();
             withoutCharacter = contributionCrop.Read();
         }
         finally

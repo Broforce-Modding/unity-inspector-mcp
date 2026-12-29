@@ -67,7 +67,7 @@
 
 ## The scene crop
 
-`SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box at one pixel per world unit: never resample a screen-sized readback.
+`SceneCrop.Render()` (`scene-crop.cs`) is the one render of a box, at `PixelsPerUnit` pixels per world unit: never resample a screen-sized readback.
 
 - Restore cameras' target, projection and rotation in the same main-thread action.
 - Read part of a texture only through `ReadRegion()`.
