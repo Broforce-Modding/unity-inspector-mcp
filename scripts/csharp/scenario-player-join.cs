@@ -1,7 +1,6 @@
 // #name Scenario Player Join
-// #description Player-join scenario: joins a second local player on a deviceless controller in the loaded level, drives it, drops it out and verifies each step; poll ScenarioPlayerJoin.Done, read ReportJson
+// #description Player-join scenario: joins a second local player in the loaded level by a press of a free keyboard's fire key, drives it, drops it out and verifies each step; poll ScenarioPlayerJoin.Done, read ReportJson
 // #tags scenario
-// #args controllerId: controller id the new player joins on, 2 or 3 have no keys bound (default 2)
 // #args durationSec: seconds to drive the new player once it spawns (default 5)
 // #args driver: bot (the game's follower bot) or idle (all input held off) (default bot)
 
@@ -36,9 +35,7 @@ public static class ScenarioPlayerJoin
         AgentsAdopted = 0;
         BotMoveFrames = 0;
 
-        int controllerId;
         float durationSec;
-        if (!int.TryParse(ScriptContext.GetArg("controllerId", "2").Trim(), out controllerId)) controllerId = 2;
         if (!float.TryParse(ScriptContext.GetArg("durationSec", "5").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out durationSec)) durationSec = 5f;
         string driver = ScriptContext.GetArg("driver", "bot").Trim().ToLowerInvariant();
         Idle = driver == "idle";
@@ -49,12 +46,13 @@ public static class ScenarioPlayerJoin
         ScriptContext.Harmony.Patch(AccessTools.Method(typeof(Player), "GetInput"),
             new HarmonyMethod(typeof(ScenarioPlayerJoin).GetMethod("InputPrefix", flags)), postfix);
 
+        ScenarioPlayerJoinRunner.KeyPress.Install(ScriptContext.Harmony);
         var go = new GameObject("ScenarioPlayerJoin");
         go.tag = "Unpausable";
         UnityEngine.Object.DontDestroyOnLoad(go);
         ScriptContext.GameObjects.Add(go);
         Runner = go.AddComponent<ScenarioPlayerJoinRunner>();
-        Runner.Begin(controllerId, durationSec, driver);
+        Runner.Begin(durationSec, driver);
     }
 
     public static void Unload()
@@ -166,7 +164,7 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
     private const float SpawnTimeoutSec = 15f;
     private const int PlaceBlocks = 4;
 
-    private int controllerId;
+    private int keyboard = -1;
     private float durationSec;
     private string driver;
     private string phase = "joining";
@@ -192,9 +190,8 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
     private readonly List<string> errors = new List<string>();
     private readonly Dictionary<string, object> facts = new Dictionary<string, object>();
 
-    public void Begin(int controllerId, float durationSec, string driver)
+    public void Begin(float durationSec, string driver)
     {
-        this.controllerId = controllerId;
         this.durationSec = durationSec;
         this.driver = driver;
         clock = 0f;
@@ -202,7 +199,6 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
         ScenarioPlayerJoin.Phase = "joining";
 
         var hc = HeroController.Instance;
-        facts["controllerId"] = controllerId;
         facts["driver"] = driver;
         facts["inLevel"] = hc != null && Map.Instance != null;
         facts["allowPlayerDropIn"] = GameModeController.AllowPlayerDropIn;
@@ -211,15 +207,8 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
         playersBefore = HeroController.GetPlayersPlayingCount();
         facts["playersBefore"] = playersBefore;
         p1ControllerBefore = HeroController.playerControllerIDs[0];
-        facts["controllerAlreadyUsed"] = Array.IndexOf(HeroController.playerControllerIDs, controllerId) >= 0;
 
-        if (hc == null)
-        {
-            Finish("no level is loaded");
-            return;
-        }
-        AddEvent("join", "HeroController.AddLocalPlayer(-1, " + controllerId + ")");
-        HeroController.AddLocalPlayer(-1, controllerId);
+        if (hc == null) Finish("no level is loaded");
     }
 
     private float Now()
@@ -243,7 +232,20 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
     private void Tick()
     {
         float inPhase = clock - phaseStart;
-        if (phase == "joining")
+        if (phase == "joining" && keyboard < 0)
+        {
+            var options = PlayerOptions.Instance;
+            var fire = new[] { options.keyPlayer1Fire, options.keyPlayer2Fire, options.keyPlayer3Fire, options.keyPlayer4Fire };
+            keyboard = Enumerable.Range(0, 4).Where(k => fire[k] != KeyCode.None && !HeroController.playerControllerIDs.Contains(k)).DefaultIfEmpty(-1).First();
+            if (keyboard < 0)
+            {
+                Finish("every keyboard with a fire key bound already has a player");
+                return;
+            }
+            AddEvent("join", "keyboard " + (keyboard + 1) + "'s fire key, " + fire[keyboard] + ", pressed");
+            KeyPress.Press(fire[keyboard]);
+        }
+        else if (phase == "joining")
         {
             for (int i = 0; i < 4; i++)
             {
@@ -258,15 +260,14 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
                 int count = HeroController.GetPlayersPlayingCount();
                 facts["slot"] = slot;
                 facts["playersAfterJoin"] = count;
-                bool ok = HeroController.playerControllerIDs[slot] == controllerId && count == playersBefore + 1;
+                bool ok = HeroController.playerControllerIDs[slot] == keyboard && count == playersBefore + 1;
                 checks.Add(Check("joined", ok, "slot " + slot + " playing on controller " + HeroController.playerControllerIDs[slot]
                     + ", players " + playersBefore + " -> " + count + " after " + Mathf.Round(inPhase * 10f) / 10f + " s"));
                 Next("spawning");
             }
             else if (inPhase > JoinTimeoutSec)
             {
-                checks.Add(Check("joined", false, "no new player slot within " + JoinTimeoutSec + " s; AllowPlayerDropIn " + facts["allowPlayerDropIn"]
-                    + ", controller already used " + facts["controllerAlreadyUsed"]));
+                checks.Add(Check("joined", false, "no new player slot within " + JoinTimeoutSec + " s of the press; AllowPlayerDropIn " + facts["allowPlayerDropIn"]));
                 Finish("the player never joined");
             }
         }
@@ -435,4 +436,6 @@ public class ScenarioPlayerJoinRunner : MonoBehaviour
         ScenarioPlayerJoin.Done = true;
         ScenarioPlayerJoin.Log("done: " + (passed ? "passed" : "failed"));
     }
+
+    // #include KeyPress
 }

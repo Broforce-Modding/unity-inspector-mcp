@@ -1,6 +1,6 @@
 {
   "name": "Scenario: menu pass",
-  "description": "In a level, opens and closes the pause menu with simulated input, opens UnityModManager's window and draws each chosen mod's settings, takes a screenshot with the window open, closes it, returns to the main menu through the pause menu and loads the level the run started in. Runs on its own: the main-menu trip resets player state.",
+  "description": "In a level, opens and closes the pause menu with simulated input, opens UnityModManager's window and draws each chosen mod's settings, takes a screenshot with the window open, closes it, returns to the main menu with menu-walk's gamepad presses, which leave a window found open as it was, and loads the level the run started in. Runs on its own: the main-menu trip resets player state.",
   "args": {
     "campaign": { "default": 1, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
@@ -82,7 +82,28 @@
     {
       "command": "execute_code",
       "params": { "code": "return ScenarioMenus.Phase;" },
-      "until": { "timeout": 45, "interval": 0.5 },
+      "until": { "timeout": 10, "interval": 0.5 },
+      "expect": { "contains": ["\"to-main-menu\""] }
+    },
+    {
+      "command": "execute_script",
+      "params": { "path": "menu-walk", "args": { "to": "main", "players": "pad" } },
+      "expect": { "success": true }
+    },
+    {
+      "command": "execute_code",
+      "params": { "code": "return MenuWalk.Done;" },
+      "until": { "timeout": 420, "interval": 0.5 },
+      "expect": { "contains": ["\"result\": true"] }
+    },
+    {
+      "command": "execute_code",
+      "params": { "code": "return MenuWalk.ReportJson;" },
+      "expect": { "contains": ["\"passed\": true"] }
+    },
+    {
+      "command": "execute_code",
+      "params": { "code": "return ScenarioMenus.Phase;" },
       "expect": { "contains": ["\"main-menu\""] }
     },
     {
@@ -116,6 +137,7 @@
     }
   ],
   "cleanup": [
+    { "command": "unload_script", "params": { "path": "menu-walk" }, "expect": { "notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"] } },
     { "command": "unload_script", "params": { "path": "scenario-menus" }, "expect": { "notContains": ["Unload() failed", "Unload() was stopped", "\"mainThreadAnswered\": false"] } },
     {
       "command": "execute_code",

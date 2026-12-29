@@ -1,5 +1,5 @@
 // #name Scenario Menus
-// #description Menu-pass scenario: watches the pause menu, opens UnityModManager's window and draws mods' settings, then returns to the main menu through the pause menu; ScenarioMenus.Next() advances, ScenarioMenus.Finish() returns the report JSON
+// #description Menu-pass scenario: watches the pause menu, opens UnityModManager's window and draws mods' settings, then closes it and watches for the main menu, which menu-walk returns to; ScenarioMenus.Next() advances, ScenarioMenus.Finish() returns the report JSON
 // #tags scenario
 // #args mod: UnityModManager mod id whose settings are drawn, or * for every active mod with settings (default *)
 // #args frames: frames each mod's settings must draw (default 10)
@@ -135,7 +135,6 @@ public class ScenarioMenusRunner : MonoBehaviour
 {
     private const float ModTimeoutSec = 5f;
     private const float HoldTimeoutSec = 60f;
-    private const float MenuTimeoutSec = 30f;
 
     private string modArg;
     private int frameTarget;
@@ -163,7 +162,6 @@ public class ScenarioMenusRunner : MonoBehaviour
     private int drawFrames;
     private int lastDrawFrame = -1;
     private float modStart;
-    private bool pausedByScript;
 
     private readonly List<object> checks = new List<object>();
     private readonly List<object> mods = new List<object>();
@@ -227,20 +225,12 @@ public class ScenarioMenusRunner : MonoBehaviour
         {
             if (!advance && Since(phaseStart) < HoldTimeoutSec) return;
             CloseUmm();
-            StartReturnToMenu();
+            Next("to-main-menu");
         }
-        else if (phase == "to-main-menu")
+        else if (phase == "to-main-menu" && LevelSelectionController.IsMainMenuScene)
         {
-            if (LevelSelectionController.IsMainMenuScene)
-            {
-                checks.Add(Check("returnedToMainMenu", true, "MainMenu scene after " + Since(phaseStart) + " s"));
-                Next("main-menu");
-            }
-            else if (Since(phaseStart) > MenuTimeoutSec)
-            {
-                checks.Add(Check("returnedToMainMenu", false, "still in " + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name + " after " + MenuTimeoutSec + " s"));
-                Next("failed");
-            }
+            checks.Add(Check("returnedToMainMenu", true, "MainMenu scene after " + Since(phaseStart) + " s"));
+            Next("main-menu");
         }
     }
 
@@ -350,39 +340,6 @@ public class ScenarioMenusRunner : MonoBehaviour
         savedUi = false;
     }
 
-    private void StartReturnToMenu()
-    {
-        if (PauseController.instance == null || PauseMenu.instance == null)
-        {
-            checks.Add(Check("returnedToMainMenu", false, "no PauseController or PauseMenu in this scene"));
-            Next("failed");
-            return;
-        }
-        if (PauseController.pauseStatus == PauseStatus.UnPaused)
-        {
-            PauseController.instance.TogglePause();
-            pausedByScript = true;
-        }
-        if (PauseController.pauseStatus != PauseStatus.MenuPause)
-        {
-            checks.Add(Check("returnedToMainMenu", false, "the pause menu did not open (" + PauseController.pauseStatus + ")"));
-            Next("failed");
-            return;
-        }
-        // ReturnToMenu only raises the confirmation popup; the popup's ConfirmReturnToMenu loads the menu
-        AccessTools.Method(typeof(PauseMenu), "ReturnToMenu").Invoke(PauseMenu.instance, null);
-        object popup = AccessTools.Field(typeof(PauseMenu), "m_ConfirmationPopup").GetValue(PauseMenu.instance);
-        if (popup == null)
-        {
-            checks.Add(Check("returnedToMainMenu", false, "the pause menu has no confirmation popup"));
-            Next("failed");
-            return;
-        }
-        AccessTools.Method(popup.GetType(), "ConfirmReturnToMenu").Invoke(popup, null);
-        pausedByScript = false;
-        Next("to-main-menu");
-    }
-
     public void Complete()
     {
         if (phase == "done") return;
@@ -410,11 +367,6 @@ public class ScenarioMenusRunner : MonoBehaviour
     public void RestoreAll()
     {
         try { RestoreUi(); } catch (Exception e) { errors.Add("restoring UMM: " + e.Message); }
-        if (pausedByScript && PauseController.pauseStatus == PauseStatus.MenuPause && PauseController.instance != null)
-        {
-            PauseController.instance.TogglePause();
-            pausedByScript = false;
-        }
     }
 
     private static Dictionary<string, object> Check(string name, bool passed, string detail)

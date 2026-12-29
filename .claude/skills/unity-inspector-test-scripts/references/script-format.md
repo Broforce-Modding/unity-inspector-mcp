@@ -61,6 +61,14 @@ Run one with `run_test_script`, giving `script` as a name in `scripts/tests/` (w
 
 The reply has `passed`, the step counts, any `report`, the log errors, warnings and floods logged while it ran and each failed step with a short preview; the whole run, every step's full result included, goes in `resultsFile` under `~/.local/state/unity-inspector-mcp/test-results/` (`UNITY_INSPECTOR_TEST_RESULTS_DIR` to choose another folder).
 
+## Walking the Menus
+
+Take `menu-walk`'s arguments and how to poll it from `list_scripts` with `detail: true`, and give the poll a `timeout` of 420.
+
+For several players on a campaign level, walk to `arcade` with them, then load the level with `go_to_level`, which keeps them.
+
+A script that walks to `ironbro` opens its `cleanup` with a walk to `main`, then a step running `return MenuWalk.RestoreSlot();`, and only then unloads `menu-walk`.
+
 ## Declared Reads
 
 A declared read is `{ "name", "of", "path", "pick" }`. `name` is 1 to 40 letters, digits or underscores. `of` is the root the path starts from:

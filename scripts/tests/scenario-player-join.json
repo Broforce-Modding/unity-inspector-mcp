@@ -1,10 +1,9 @@
 {
   "name": "Scenario: second local player joins",
-  "description": "Loads a level, checks a simulated fire for player 1 is read by the game and joins nobody, joins a second local player on a controller with no device, waits for its bro to spawn, places it a few blocks from the idle player 1 and drives it with the game's follower bot (or holds its input off), drops it out and checks each step and that player 1 was not affected.",
+  "description": "Loads a level, checks a simulated fire for player 1 is read by the game and joins nobody, joins a second local player by a press of a free keyboard's fire key, waits for its bro to spawn, places it a few blocks from the idle player 1 and drives it with the game's follower bot (or holds its input off), drops it out and checks each step and that player 1 was not affected. Needs a save whose run is not IronBro, unless IronBro Multiplayer Mod is active.",
   "args": {
     "campaign": { "default": 1, "description": "Campaign index, as go_to_level takes it" },
     "level": { "default": 0, "description": "Level index within the campaign" },
-    "controllerId": { "default": 2, "description": "Controller id the player joins on; 2 and 3 are keyboards with no keys bound" },
     "durationSec": { "default": 5, "description": "Seconds the joined player is driven" },
     "driver": { "default": "bot", "description": "bot (the game's follower bot) or idle (input held off)" }
   },
@@ -53,7 +52,7 @@
       "command": "execute_script",
       "params": {
         "path": "scenario-player-join",
-        "args": { "controllerId": "{{controllerId}}", "durationSec": "{{durationSec}}", "driver": "{{driver}}" }
+        "args": { "durationSec": "{{durationSec}}", "driver": "{{driver}}" }
       },
       "expect": { "success": true }
     },
