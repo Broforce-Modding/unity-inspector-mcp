@@ -131,7 +131,7 @@ There are 33, 32 from the server and `restart_server` from the wrapper.
 | `spawn_entity` | Spawn a unit, villager or animal at a coordinate. |
 | `trace_spawns` | Record the game's spawn calls and read them back. |
 | `set_game_speed` | Set the time scale (1.0 is normal). |
-| `simulate_input` | Press or hold game actions or a mod's key binding, alone or in sequences. |
+| `simulate_input` | Press or hold game actions or a mod's key binding, alone or in sequences, or drive a bro to a point. |
 | `list_campaigns` | List campaigns with their indices. |
 | `go_to_level` | Go directly to a campaign level. |
 | `restart_level` | Restart the current level. |

@@ -204,38 +204,6 @@
       }
     },
     {
-      "command": "teleport_player",
-      "params": {
-        "x": 782,
-        "y": 408,
-        "z": 5
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "\"note\": \"z cannot be set"
-        ],
-        "notContains": [
-          "\"z\": 5"
-        ]
-      }
-    },
-    {
-      "command": "execute_code",
-      "params": {
-        "code": "var c = HeroController.players[0].character;\nreturn (System.Math.Abs(c.X - 782f) < 0.6f && System.Math.Abs(c.Y - 408f) < 0.6f ? \"at target\" : \"off target\") + \" X=\" + c.X + \" Y=\" + c.Y + \" z=\" + c.transform.position.z;"
-      },
-      "expect": {
-        "success": true,
-        "contains": [
-          "at target X="
-        ],
-        "notContains": [
-          "z=5"
-        ]
-      }
-    },
-    {
       "command": "execute_code",
       "params": {
         "code": "var d = System.AppDomain.CurrentDomain;\nvar c = HeroController.players[0].character;\nfloat z = (float)d.GetData(\"uimtest.z\");\nd.SetData(\"uimtest.z\", null);\nvar p = c.transform.position;\nc.transform.position = new UnityEngine.Vector3(p.x, p.y, z);\nreturn \"z back to \" + z;"

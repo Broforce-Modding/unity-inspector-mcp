@@ -60,7 +60,7 @@ test('simulate_input advertises the sequence form and what the actions do', asyn
   assert.equal(sequence.items.properties.wait.type, 'integer');
   assert.equal(sequence.items.properties.binding.type, 'string');
   assert.equal(tool.inputSchema.properties.binding.type, 'string');
-  assert.deepEqual(tool.inputSchema.required, [], 'the one-form rule is enforced by the handler, not the schema');
+  assert.equal(tool.inputSchema.required, undefined, 'the one-form rule is enforced by the handler, not the schema');
 
   assert.match(tool.description, /exactly one of/i);
   assert.match(tool.description, /'sequence'/);

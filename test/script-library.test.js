@@ -790,7 +790,7 @@ test('a step\'s params are checked against its tool\'s types, a null passing as 
     { command: 'swap_bro', params: { broName: 'Rambro', nextSpawn: 'false' } },
     { command: 'go_to_level', params: { campaignIndex: 1.5, levelIndex: 0 } },
     { command: 'execute_script', params: { source: 5, name: 'x' } },
-    { command: 'teleport_player', params: { x: 1, y: 2, z: null } },
+    { command: 'teleport_player', params: { x: 1, y: 2, playerNum: null } },
     { command: 'simulate_input', params: { sequence: [{ action: 'jump', wait: 'soon' }] } },
   ], { toolArguments: toolArguments() });
 

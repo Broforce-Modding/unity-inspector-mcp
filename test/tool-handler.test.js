@@ -651,7 +651,7 @@ test('a zero is an answer, not a missing value', async () => {
   assert.deepEqual(await sent('set_player_health', { health: 0 }), { health: 0, playerNum: 0 });
   assert.deepEqual(await sent('spawn_entity', { type: 'Mook', x: 0, y: 0 }), { type: 'Mook', x: 0, y: 0 });
   assert.deepEqual(await sent('teleport_player', { x: 0, y: 0 }), { x: 0, y: 0, playerNum: 0 });
-  assert.deepEqual(await sent('teleport_player', { x: 1, y: 2, z: 0, playerNum: 2 }), { x: 1, y: 2, z: 0, playerNum: 2 });
+  assert.deepEqual(await sent('teleport_player', { x: 1, y: 2, playerNum: 2 }), { x: 1, y: 2, playerNum: 2 });
 });
 
 test('the defaults a tool fills in reach the game', async () => {

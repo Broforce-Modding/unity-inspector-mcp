@@ -44,7 +44,7 @@ Use to run test scripts on more than one build, and to show a change to a bro, a
 1. Put each play's `swap_bro {nextSpawn: true}` after its settle step; never pick through Swap Bros Mod's selection grid.
 2. Seed the level load: an `execute_code` step with `// #include LevelSeed` declares the class, and the step before the `go_to_level` that loads the level runs `LevelSeed.Set(n);`, the same `n` on every side and take. Load with `go_to_level`, not `restart_level`. Undo none of the seeding in `cleanup`.
 3. Set `backdrop: "#404040"` on a record whose bro is judged, and each still's `crop` and `scale` to the geometry the review publishes.
-4. The runner holds a play whose script has a `record` step, a `waitFor` step or a plan with `cond` or `until`; set `hold: true` in any other play's script whose `wait` and `until` steps must count frames.
+4. The runner holds a play whose script has a `record` step, a `waitFor` step or a plan with `cond`, `until` or `goTo`; set `hold: true` in any other play's script whose `wait` and `until` steps must count frames.
 5. Compare held takes by frames, never wall time. Time anything inside a held take by frames or `Time.deltaTime`, never `Time.unscaledDeltaTime`, `Time.unscaledTime`, `Time.realtimeSinceStartup` or an absolute `Time.time`. Compare a stored `Time.time` with `LevelSeed.LevelTime()`, as step 5 of Writing a script says.
 6. When a play needs a game nothing has played in, or reads what the game kept after a quit, give it `start` (`docs/checks.md` › The check file).
 

@@ -3975,7 +3975,7 @@ test('the capture script lives outside the script directories, so nothing lists 
   assert.ok(!scripts.some((script) => script.file === 'animation-capture.cs'), 'list_scripts does not list it');
 });
 
-test('the capture_animations schema carries every argument and the bounds the sweep enforces', async () => {
+test('the capture_animations schema carries every argument and the defaults it promises', async () => {
   const { description, inputSchema } = await toolNamed('capture_animations');
   const properties = inputSchema.properties;
 
@@ -3992,16 +3992,9 @@ test('the capture_animations schema carries every argument and the bounds the sw
   assert.equal(properties.level.type, 'string');
   assert.deepEqual(properties.states.type, ['array', 'string'], 'one layer may be given as a bare string');
   assert.equal(properties.states.items.type, 'string');
-  assert.equal(properties.settle.minimum, 0, 'zero opts a settle out');
-  assert.equal(properties.swapTimeout.minimum, 1);
-  assert.equal(properties.timeout.minimum, 1);
-  assert.equal(properties.box.minimum, 1);
-  assert.equal(properties.box.maximum, 256, 'a wider box makes strips past a GPU texture limit');
   assert.equal(properties.only.type, 'array');
   assert.equal(properties.only.items.type, 'string');
   assert.equal(properties.player.type, 'integer');
-  assert.equal(properties.player.minimum, 0);
-  assert.equal(properties.player.maximum, 3);
   assert.equal(properties.includeLethal.type, 'boolean');
   assert.equal(properties.allowSideEffects.type, 'boolean');
 

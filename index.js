@@ -41,7 +41,7 @@ import { checkedLogMirrorPaths, csString, logMirrorPaths, mirroredGame, removeLo
 import { forgetLaunchRecords, lastLaunch, launchRecordsWritten, recordLaunch } from './lib/launch-record.js';
 import { adoptionMarker, goneInstanceMarker, launchOutputFile } from './lib/session-stores.js';
 import { isMainModule } from './lib/main-module.js';
-import { isConditionedPlan } from './lib/plan-runner.js';
+import { conditionedPlanProblems, isConditionedPlan } from './lib/plan-runner.js';
 import { toolArguments, toolDefinitions } from './lib/tool-definitions.js';
 import { UNCUT_REPLIES_ENV, compactReply, replyText } from './lib/reply-bound.js';
 import { BRO_SELECTION_RESTORE_CODE, LEVEL_SEED_RUN_CLOCK_END, LEVEL_SEED_UNHOOK_CODE, OPAQUE_ORDER_LET_CODE, declareOnce, includeLines, sendDeclaredOnce, sendGameCode } from './lib/script-include.js';
@@ -3626,7 +3626,7 @@ async function callTool(request, signal) {
       const conditioned = name === 'simulate_input' && isConditionedPlan(args);
       const others = [...activeTestScripts].filter(({ direct }) => direct || conditioned);
       if (others.length > 0) {
-        throw new Error(`Cannot run ${name} while ${others.map(({ script }) => script).join(', ')} is running: a plan with "cond" or "until" holds the game and reads it every frame, so nothing else may run frames or end a hold. Wait, then call again.`);
+        throw new Error(`Cannot run ${name} while ${others.map(({ script }) => script).join(', ')} is running: a plan with "goTo", "cond" or "until" holds the game and reads it every frame, so nothing else may run frames or end a hold. Wait, then call again.`);
       }
     }
     let result;
@@ -3736,7 +3736,6 @@ async function callTool(request, signal) {
         result = await unityClient.sendCommand("teleport_player", {
           x: args.x,
           y: args.y,
-          z: args.z,
           playerNum: args.playerNum ?? 0,
         });
         break;
@@ -3833,7 +3832,7 @@ async function callTool(request, signal) {
           };
           break;
         }
-        const problem = simulateInputProblem(args);
+        const problem = conditionedPlanProblems(args, { where: name })[0] ?? simulateInputProblem(args);
         if (problem) throw new Error(problem);
         result = await unityClient.sendCommand("simulate_input", {
           action: args.action,
